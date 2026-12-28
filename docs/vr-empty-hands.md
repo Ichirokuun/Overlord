@@ -42,7 +42,8 @@ Resource generations prevent native epoch-cache reuse across object lifetimes.
 
 Drawing a gun suppresses this standalone object and resumes the existing held
 viewmodel. A free support hand alongside a selected gun continues through the
-existing held rig. Independent two-gun firing and simultaneous weapon animation
+existing held rig. While that hand holds its own gun, only that gun draws it; this
+also applies to a gun carried by its foregrip alone. Independent two-gun firing and simultaneous weapon animation
 remain separate work.
 
 Free wrists now use the same current-model neutral basis in held and standalone

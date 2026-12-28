@@ -7,6 +7,8 @@
 #include "native_viewmodel_policy.hpp"
 #include "native_hide_tags.hpp"
 #include "empty_hands_native.hpp"
+#include "lamp_shadow.hpp"
+#include "player_body.hpp"
 #include "hands/rig_builder.hpp"
 #include "weapon_interaction.hpp"
 #include "weapon_carry_runtime.hpp"
@@ -44,6 +46,13 @@ namespace vr::gameplay::hands::empty_native
 		// or the empty hands' 3999 entry, for the additional stored skeletons.
 		constexpr unsigned stored_scene_begin=4000,scene_entity_capacity=4032;
 		static_assert(stored_scene_begin+weapons::carry::visible_instance_capacity<=scene_entity_capacity);
+		// Lamp shadows skip "none", so hands which cast shadows use another number.
+		unsigned left_scene_entity() noexcept {return first_person_shadow::active() ? lamp_shadow::hands_object : scene_entity;}
+		void link_lamps(unsigned entity,const vec& head) noexcept
+		{
+			// A sphere around the head covers the arms and a held weapon.
+			if(first_person_shadow::active())lamp_shadow::link(entity,{head[0],head[1],head[2]},48.f);
+		}
 		struct model_entry { game::XModel* model; std::uint32_t tag; std::uint8_t collision; std::byte pad[3]; };
 		static_assert(sizeof(model_entry)==16);
 		struct alignas(16) object_storage { std::array<std::byte,0x240> bytes{}; };
@@ -335,11 +344,11 @@ namespace vr::gameplay::hands::empty_native
 				utils::hook::invoke<void>(unlock_object,&v.object);
 				if (!solved) {v.visible=false;++weapon_rejections;continue;}
 				const unsigned entity=stowed ? stored_scene_begin+unsigned(slot-weapon_objects.data()) :
-					scene_entity-unsigned(carried.owner.holding_hand());
+					carried.owner.holding_hand()==vr::hand::left ? left_scene_entity() : scene_entity-1;
 				// Storage owns an ordinary world-depth skeleton, never hand/firing authority.
 				auto light=spatial.head_position;
 				if(stowed)game::R_AddDObjToScene(&v.object,&v.pose,entity,scene_models::no_cast_shadow,light.data(),0.f,0,0);
-				else submit_hook.invoke<void>(&v.object,&v.pose,entity,0x1000800,light.data(),0.f,0,0);
+				else {submit_hook.invoke<void>(&v.object,&v.pose,entity,0x1000800,light.data(),0.f,0,0);link_lamps(entity,spatial.head_position);}
 				v.visible=true; ++weapon_submissions;
 			}
 		}
@@ -437,8 +446,10 @@ namespace vr::gameplay::hands::empty_native
 			const bool solved=matrices && solved_matrices.load()==matrices && solved_epoch.load()==read<std::uint32_t>(0xb0);
 			utils::hook::invoke<void>(unlock_object,&object);
 			if (!solved) { visible=false; reason="empty-hand IK not accepted"; ++rejected; return; }
-			utils::hook::invoke<void>(submit_viewmodel,&object,&pose,scene_entity,0x1000800,
+			const auto entity=left_scene_entity();
+			utils::hook::invoke<void>(submit_viewmodel,&object,&pose,entity,0x1000800,
 				spatial.head_position.data(),0.f,0,0);
+			link_lamps(entity,spatial.head_position);
 			visible=true; ++submitted; reason="native empty hands submitted";
 		}
 

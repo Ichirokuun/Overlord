@@ -49,6 +49,8 @@ namespace vr::gameplay::first_person_shadow
 		}
 	}
 
+	bool active() noexcept { return casting.load(std::memory_order_relaxed); }
+
 	std::string status()
 	{
 		std::string out = std::format("first_person_shadow enabled={} casting={} mask_sites=", enabled && enabled->current.enabled, casting.load());

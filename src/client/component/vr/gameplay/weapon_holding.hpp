@@ -31,6 +31,7 @@ struct hold
 		weapon_identity id() const noexcept { return {weapon,instance_generation}; }
 		hand holding_hand() const noexcept
 		{return weapon ? (valid_hand(rear) ? rear : support) : hand::none;}
+		// The hand not on this weapon; none while both hold it or nobody does.
 		hand manipulation_hand() const noexcept
 		{
 			const auto holder=holding_hand();

@@ -2,6 +2,7 @@
 #include "player_body.hpp"
 #include "player_body_pose.hpp"
 #include "player_body_policy.hpp"
+#include "lamp_shadow.hpp"
 #include "empty_hands_native.hpp"
 #include "native_scripted_control.hpp"
 #include "notebook_runtime.hpp"
@@ -244,6 +245,7 @@ namespace vr::gameplay::player_body
 				state = "native skeleton not accepted";
 				return;
 			}
+			lamp_shadow::link(model->scene_object(), light, 48.f);
 			++submitted;
 			state = "visible";
 		}
@@ -282,12 +284,13 @@ namespace vr::gameplay::player_body
 			fastfiles::on_pre_unload([] { retire("no level loaded", true); next_search = {}; });
 			command::add("vr_body_status", []
 			{
-				auto report = status() + first_person_shadow::status();
+				auto report = status() + first_person_shadow::status() + lamp_shadow::status();
 				console::info("%s", report.c_str());
 				{
 					const std::lock_guard lock(mutex);
 					report += skeletons;
 				}
+				report += lamp_shadow::native_references();
 				scheduler::once([report] { utils::io::write_file_atomic("minidumps/overlord-body.txt", report); }, scheduler::pipeline::async);
 			});
 		}

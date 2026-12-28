@@ -59,7 +59,22 @@ VR and the option are active. Dependent sites are changed only if they contain t
 same constant. If the initializer does not match, nothing is patched and
 `vr_body_status` reports `mask_sites=0...`. Holstered equipment keeps bit 6.
 
+## Lamp shadows
+
+Sun shadows accept any scene object. A lamp's shadow map draws only objects linked to
+it in `GfxWorld::primaryLightEntityShadowVis`, one bit per object and lamp. The game
+links its own entities there; `lamp_shadow` does the same for the body, hands and held
+weapons, for lamps in range. Lamps always skip object 3999 ("none"), so empty and
+left-held hands use 4012 while hand shadows are on.
+
+The table's order is inferred from older games on this engine and its size from public
+H2 asset tools; neither was read from H2's code. `vr_body_status` reports the reached
+lamps and how the game's own entries fit that order, and saves the native
+instructions which use the table to `minidumps/overlord-body.txt`.
+
 ## Limits
+
+- Only lamps placed in the level are covered. Effect lights use another path.
 
 - The shadow has no head. Head models would block the view, and no reviewed
   flag draws an object only into shadow maps.
@@ -73,7 +88,8 @@ same constant. If the initializer does not match, nothing is patched and
 planting at four speeds and three directions, turning, teleport, jumping, invalid
 input, model choice and mask lookup.
 
-The native adapter and the shadow change have **not** been run in the game.
+Seen in the game: the body, including one from a character mod. Lamp shadows have
+**not** been run in the game.
 Check in the headset: which levels find a model; torso position when looking down,
 including chest equipment; walking, strafing, sprinting, stairs, crouch and prone;
 shadows from sun and lamps with no flicker on hands or weapons; vehicles, ladders,

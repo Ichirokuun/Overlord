@@ -121,6 +121,7 @@ namespace scene_models
 			data.accepted=refined?matrices:nullptr;return;
 		}
 	}
+	unsigned skeletal_model::scene_object() const noexcept {return data_ && data_->created?scene_begin+data_->slot:0;}
 	bool skeletal_model::submit(std::span<const game::DObjAnimMat> bones,unsigned flags,float model_scale,
 		const std::array<float,3>* lighting_origin)
 	{

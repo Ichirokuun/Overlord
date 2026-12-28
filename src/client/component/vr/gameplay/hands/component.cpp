@@ -1612,11 +1612,8 @@ namespace vr::gameplay::hands
 				                                mechanical_pose.valid ? mechanical_pose.hidden
 				                                                      : weapons::part_mask{}),
 				    solver().binding.active_profile->viewmodel.visibility,
-				    independent &&
-				            weapons::carry::hand_has_weapon(
-				                static_cast<vr::hand>(1 - int(owner.holding_hand()))) &&
-				            owner.support == vr::hand::none
-				        ? layout.arms[1 - int(owner.holding_hand())].shoulder
+				    independent && weapons::carry::hand_has_weapon(owner.manipulation_hand())
+				        ? layout.arms[int(owner.manipulation_hand())].shoulder
 				        : -1,
 				    optic_view.active ? solver().binding.optic.hidden
 				                      : std::array<const game::XSurface*, 8>{});
@@ -1796,10 +1793,8 @@ namespace vr::gameplay::hands
 					    object->timestamp,
 					    {},
 					    weapons::part_visibility::surface,
-					    weapons::carry::hand_has_weapon(
-					        static_cast<vr::hand>(1 - int(owner.holding_hand()))) &&
-					            owner.support == vr::hand::none
-					        ? layout.arms[1 - int(owner.holding_hand())].shoulder
+					    weapons::carry::hand_has_weapon(owner.manipulation_hand())
+					        ? layout.arms[int(owner.manipulation_hand())].shoulder
 					        : -1);
 				solver().grip_presenter.reset();
 				solver().secondary_chain.reset();
@@ -1925,12 +1920,11 @@ namespace vr::gameplay::hands
 			for (const auto h : {owner.rear, owner.support, support})
 				if (vr::valid_hand(h))
 					entity_hands |= 1u << unsigned(h);
-			if (independent && vr::valid_hand(owner.holding_hand()) && owner.support == vr::hand::none)
-			{
-				const auto other = vr::hand(1 - int(owner.holding_hand()));
-				if (weapons::carry::hand_has_weapon(other))
-					visible_hands &= ~(1u << unsigned(other));
-			}
+			// The hand not on this gun is drawn by its own gun, if it holds one. A
+			// gun carried by its foregrip alone has a support hand but no rear hand.
+			if (const auto other = owner.manipulation_hand();
+			    independent && weapons::carry::hand_has_weapon(other))
+				visible_hands &= ~(1u << unsigned(other));
 			std::array<std::uint64_t, 2> reload_tokens{};
 			const auto interaction_presentation =
 			    hands::present_interactions(solver().binding.equipment_parts,

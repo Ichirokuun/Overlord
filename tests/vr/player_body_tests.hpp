@@ -1,4 +1,5 @@
 #pragma once
+#include "component/vr/gameplay/lamp_shadow_table.hpp"
 #include "component/vr/gameplay/player_body_pose.hpp"
 #include "component/vr/gameplay/player_body_policy.hpp"
 #include <limits>
@@ -268,5 +269,26 @@ namespace player_body_tests
 		constexpr std::array<std::uint8_t, 12> other{0xc7, 0x83, 0x10, 0x02, 0, 0, 0x40, 0, 0, 0x02, 0x48, 0x8b};
 		check(find_shadow_mask(store) == 6 && !find_shadow_mask(twice) && !find_shadow_mask(other) && !find_shadow_mask({}),
 			"shadow mask lookup accepts one exact operand");
+
+		{
+			using namespace vr::gameplay::lamp_shadow;
+			constexpr unsigned lamps = 37; // Rows do not start on a word boundary.
+			std::vector<std::uint32_t> table(table_words(lamps), 0xa5a5a5a5u);
+			const auto before = table;
+			const auto get = [&](unsigned object, unsigned lamp_number) { const auto bit = bit_index(object, lamp_number, lamps); return (table[bit / 32] >> (bit % 32)) & 1u; };
+			bool stored = true;
+			for (unsigned i = 0; i < lamps; ++i) stored &= set(table, 4012, i, lamps, i % 3 == 0);
+			for (unsigned i = 0; i < lamps; ++i) stored &= get(4012, i) == (i % 3 == 0);
+			check(stored, "lamp links are stored per object and lamp");
+			std::size_t foreign{};
+			for (std::size_t bit = 0; bit < table.size() * 32; ++bit)
+				if ((bit < bit_index(4012, 0, lamps) || bit >= bit_index(4013, 0, lamps)) &&
+					(((table[bit / 32] ^ before[bit / 32]) >> (bit % 32)) & 1)) ++foreign;
+			check(!foreign, "linking one object leaves every other object's lamps alone");
+			check(set(table, scene_objects - 1, lamps - 1, lamps, true) && !set(table, scene_objects, 0, lamps, true) &&
+				!set(table, 1, lamps, lamps, true) && !set(std::span(table).first(8), 1, 0, lamps, true), "lamp links stay inside the table");
+			const lamp l{{100, 0, 50}, 200};
+			check(reaches(l, {100, 240, 50}, 48) && !reaches(l, {100, 250, 50}, 48) && !reaches(l, {NAN, 0, 0}, 48), "only lamps in range are linked");
+		}
 	}
 }

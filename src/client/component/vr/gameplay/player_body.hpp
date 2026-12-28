@@ -8,5 +8,6 @@ namespace vr::gameplay::player_body
 
 namespace vr::gameplay::first_person_shadow
 {
+	bool active() noexcept; // Hands and held weapons currently cast shadows.
 	std::string status();
 }

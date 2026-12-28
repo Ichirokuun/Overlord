@@ -21,7 +21,7 @@ namespace scene_models
 		// Optional copied metadata for the committed native pose. Observers run
 		// under the existing DObj lock and must not invoke native work or wait.
 		using pose_observer=void(*)(const void* object,const void* matrices,std::uint32_t epoch,float model_scale) noexcept;
-		// 4000..4003 belong to carried weapons; 4032 is the native table bound.
+		// 4000..4003 belong to carried weapons, 4012 to lamp_shadow; 4032 is the native table bound.
 		static constexpr unsigned scene_begin=4004,capacity=8;
 		skeletal_model();~skeletal_model();
 		bool create(game::XModel*,pose_provider=nullptr,pose_observer=nullptr);
@@ -32,6 +32,7 @@ namespace scene_models
 		bool submit(std::span<const game::DObjAnimMat> world_bones,unsigned flags=0,float model_scale=1.f,
 			const std::array<float,3>* lighting_origin=nullptr);
 		// lighting_origin defaults to the root bone.
+		unsigned scene_object() const noexcept; // 0 before create().
 		// Called with the DObj lock held at the existing skeleton boundary, after
 		// native evaluation and before any skin jobs are published.
 		static bool owns(const void*) noexcept;
