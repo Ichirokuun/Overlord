@@ -53,6 +53,14 @@
     "description": "settings.bodyPoseModeHint"
   },
   {
+    "name": "vr_roomscaleMovement",
+    "category": "basics",
+    "group": "settings.roomscale",
+    "label": "settings.roomscaleMovement",
+    "type": "toggle",
+    "description": "settings.roomscaleMovementHint"
+  },
+  {
     "name": "vr_desktopEye",
     "category": "basics",
     "group": "settings.stabilization",

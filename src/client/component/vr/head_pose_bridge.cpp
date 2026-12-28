@@ -47,6 +47,9 @@ namespace vr::head_pose_bridge
 		game_view::state game_view_state;
 		game_view::camera_rig scripted_camera;
 		game_view::roomscale_origin roomscale;
+		game_view::roomscale_body roomscale_follow;
+		bool body_following{};
+		vector3 roomscale_body_meters{}, head_from_body_meters{};
 		game_view::continuous_angles absolute_angles, local_angles;
 		game_view::horizontal_heading local_heading;
 		std::uint64_t game_view_applications{};
@@ -448,7 +451,8 @@ namespace vr::head_pose_bridge
 		pose_sampled_at = {};
 		game_view_state = {};remote_view_state={};
 		roomscale.reset();
-		roomscale_offset_meters = {};
+		roomscale_follow.clear();
+		roomscale_offset_meters = roomscale_body_meters = head_from_body_meters = {};
 		scripted_camera = {};
 		absolute_angles = local_angles = {};
 		local_heading = {};
@@ -494,7 +498,8 @@ namespace vr::head_pose_bridge
 		head_filter.reset();tracking_correction={};head_stabilized=false;
 		game_view_state={};remote_view_state={};scripted_camera={};camera_frame_available=false;camera_applied=false;
 		roomscale.reset();
-		roomscale_offset_meters = {};
+		roomscale_follow.clear();
+		roomscale_offset_meters = roomscale_body_meters = head_from_body_meters = {};
 		body_estimator.reset();
 	}
 
@@ -540,8 +545,49 @@ namespace vr::head_pose_bridge
 		const std::lock_guard lock(state_mutex);
 		game_view_state.record(command_time, packed_pitch, tracked);
 		roomscale.record(command_time);
+		// A load or recenter discards the origin these targets were measured from.
+		if (!roomscale.anchored(recenter_count)) roomscale_follow.clear();
+		else if (target_matched && enabled && pose_available && !recenter_pending)
+		{
+			vector3 head{}, physical{};
+			for (unsigned i = 0; i < 3; ++i) head[i] = local_position_units[i] / world_scale;
+			if (roomscale.physical(recenter_count, head, physical)) roomscale_follow.target(command_time, physical);
+		}
 		remote_view_state.record(command_time);
 		if (tracked) scripted_camera.record(command_time);
+	}
+
+	void set_body_following(const bool following) noexcept
+	{
+		const std::lock_guard lock(state_mutex);
+		body_following = following;
+	}
+
+	bool prepare_body_step(const int command_time, const game_view::roomscale_body::lane lane, body_step& output) noexcept
+	{
+		const std::lock_guard lock(state_mutex);
+		game_view::roomscale_body::step step;
+		if (!body_following || !target_matched || !enabled || !pose_available || recenter_pending ||
+			!roomscale_follow.prepare(command_time, lane, step)) return false;
+		output = {step.epoch, {}, step.head[2] * world_scale, world_scale, step.consumed};
+		for (unsigned i = 0; i < 2; ++i) output.residual_units[i] = (step.head[i] - step.consumed[i]) * world_scale;
+		return true;
+	}
+
+	void hold_body_step(const int command_time, const game_view::roomscale_body::lane lane) noexcept
+	{
+		const std::lock_guard lock(state_mutex);
+		roomscale_follow.hold(command_time, lane);
+	}
+
+	bool commit_body_step(const int command_time, const game_view::roomscale_body::lane lane, const body_step& step,
+		const vector3& consumed_units) noexcept
+	{
+		if (!(step.units_per_meter > 0)) return false;
+		auto consumed = step.consumed_meters;
+		for (unsigned i = 0; i < 2; ++i) consumed[i] += consumed_units[i] / step.units_per_meter;
+		const std::lock_guard lock(state_mutex);
+		return roomscale_follow.commit(command_time, lane, step.epoch, consumed);
 	}
 
 	bool resolve_game_pitch(const int command_time, const int packed_pitch,
@@ -612,18 +658,29 @@ namespace vr::head_pose_bridge
 		const auto composed=scripted_camera.compose({original_axis,head_axis,head_meters,
 			extracted_yaw_degrees,local_heading.yaw,command_head_yaw,command_time,recenter_count},request,rotation_reference);
 		extracted_yaw_degrees=composed.base_heading;base_yaw_axis=composed.base_axis;
-		vector3 turn_offset_meters{};
+		vector3 turn_offset_meters{}, body_offset_meters{}, head_remaining_meters{};
 		const bool ordinary = request.policy == game_view::camera_profiles::gameplay &&
 			!request.epoch && !request.position_epoch && !request.entry_epoch;
-		if (!ordinary) roomscale.reset();
+		const bool anchored = roomscale.anchored(recenter_count);
+		if (!ordinary) { roomscale.reset(); roomscale_follow.clear(); }
 		else if (!roomscale.offset(command_time, recenter_count, base_yaw_axis, head_meters, turn_offset_meters,command_resolved))
 		{
 			camera_applied = false;camera_frame_available = false;
 			++composition_failure_count;return false;
 		}
+		else
+		{
+			vector3 physical{};
+			const bool known = roomscale.physical(recenter_count, head_meters, physical);
+			if (!anchored || !roomscale_follow.started()) roomscale_follow.begin(physical, body_following && known);
+			// The capsule already carries this part of the physical movement.
+			body_offset_meters = roomscale_follow.consumed(command_time);
+			if (known) head_remaining_meters = pose_filter::sub(physical, body_offset_meters);
+		}
+		const auto origin_offset_meters = pose_filter::sub(turn_offset_meters, body_offset_meters);
 		auto head_offset=composed.head_offset;for(auto& x:head_offset)x*=world_scale;
 		vector3 composed_origin=original_origin;
-		for (unsigned i=0;i<3;++i) composed_origin[i]+=turn_offset_meters[i]*world_scale;
+		for (unsigned i=0;i<3;++i) composed_origin[i]+=origin_offset_meters[i]*world_scale;
 		for(unsigned world_axis=0;world_axis<3;++world_axis)for(unsigned i=0;i<3;++i)
 			composed_origin[world_axis]+=head_offset[i]*base_yaw_axis[i][world_axis];
 		const auto& composed_axis=composed.axis;
@@ -660,11 +717,13 @@ namespace vr::head_pose_bridge
 		}
 		camera_applied = true;
 		roomscale_offset_meters = turn_offset_meters;
+		roomscale_body_meters = body_offset_meters;
+		head_from_body_meters = head_remaining_meters;
 		if(!composed.spatial){camera_frame_available=false;++camera_applications;return true;}
 		// Translate the tracking frame as a whole: hands retain 1:1 motion relative
 		// to the head instead of drifting away from a scaled cinematic camera.
 		auto tracking_origin=original_origin;
-		for (unsigned i=0;i<3;++i) tracking_origin[i]+=turn_offset_meters[i]*world_scale;
+		for (unsigned i=0;i<3;++i) tracking_origin[i]+=origin_offset_meters[i]*world_scale;
 		for(unsigned coordinate=0;coordinate<3;++coordinate)for(unsigned i=0;i<3;++i)
 			tracking_origin[coordinate]+=(head_offset[i]-local_position_units[i])*base_yaw_axis[i][coordinate];
 		camera_frame = {reference_pose, tracking_origin, base_yaw_axis, world_scale, recenter_count,
@@ -793,6 +852,8 @@ namespace vr::head_pose_bridge
 			game_view_history_misses,
 			game_view_yaw_contribution,
 			roomscale_offset_meters,
+			roomscale_body_meters,
+			head_from_body_meters,
 		};
 	}
 }

@@ -53,8 +53,9 @@ each eye then applies its own eye offset and projection.
 Ordinary gameplay uses `roomscale_origin.hpp` to turn about the current tracked
 head instead of the recenter point. It observes the native accepted yaw after
 removing that command's HMD contribution, then compensates the shared world
-origin used by the camera, hands and body equipment. Native movement and collision
-remain unchanged. A bounded command-time history prevents repeated passes or
+origin used by the camera, hands and body equipment. The pivot itself does not move
+the player; [room-scale movement](vr-roomscale-movement.md) separately lets the native
+capsule follow the head and removes that distance from the same origin. A bounded command-time history prevents repeated passes or
 older prediction frames from integrating a turn again. Recenter and load reset
 clear the correction; scripted, vehicle and fixed-optic cameras retain their own
 origin policies. `vr_status` reports the applied `roomscale_origin_offset_m`.

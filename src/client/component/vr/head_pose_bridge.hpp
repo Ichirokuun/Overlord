@@ -6,6 +6,7 @@
 #include <chrono>
 #include "body_pose.hpp"
 #include "pose_filter.hpp"
+#include "roomscale_body.hpp"
 
 namespace vr::head_pose_bridge
 {
@@ -60,7 +61,9 @@ namespace vr::head_pose_bridge
 		std::uint64_t game_view_applications{};
 		std::uint64_t game_view_history_misses{};
 		float game_view_yaw_contribution{};
-		vector3 roomscale_offset_meters{}; // Last applied shared world-origin correction.
+		vector3 roomscale_offset_meters{}; // Last applied turn-pivot correction.
+		vector3 roomscale_body_meters{}; // Physical movement taken over by the native capsule.
+		vector3 head_from_body_meters{}; // Remaining world-space head offset from the capsule.
 	};
 
 	struct spatial_frame
@@ -143,6 +146,22 @@ namespace vr::head_pose_bridge
 		std::array<float,2> stick,int command_time,std::uint64_t epoch)noexcept;
 	void suspend_remote_view()noexcept;
 	void record_game_command(int command_time, int packed_pitch = 0, bool tracked = false) noexcept;
+	// Room-scale body following. PMove asks how far the head is from the capsule
+	// at a command time, sweeps the capsule, and commits what the shared tracking
+	// origin must give up. Both calls are short; collision runs without the lock.
+	struct body_step
+	{
+		std::uint64_t epoch{};
+		vector3 residual_units{}; // World axes, horizontal.
+		float head_height_units{}; // Physical head height change from the recenter pose.
+		float units_per_meter{};
+		vector3 consumed_meters{};
+	};
+	void set_body_following(bool enabled) noexcept;
+	[[nodiscard]] bool prepare_body_step(int command_time, game_view::roomscale_body::lane lane, body_step& output) noexcept;
+	void hold_body_step(int command_time, game_view::roomscale_body::lane lane) noexcept;
+	[[nodiscard]] bool commit_body_step(int command_time, game_view::roomscale_body::lane lane, const body_step& step,
+		const vector3& consumed_units) noexcept;
 	[[nodiscard]] bool resolve_game_pitch(int command_time, int packed_pitch,
 		float delta_pitch, float& pitch) noexcept;
 	[[nodiscard]] bool apply_camera(float* origin, float (*axis)[3], int command_time = 0,

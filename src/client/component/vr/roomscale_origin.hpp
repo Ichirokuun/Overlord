@@ -51,6 +51,15 @@ namespace vr::game_view
 		}
 	public:
 		void reset() noexcept { *this = {}; }
+		[[nodiscard]] bool anchored(std::uint64_t reference) const noexcept { return count_ && reference_ == reference; }
+		// World-space head offset on the forward timeline. Turning pivots about the
+		// head, so this only changes when the player physically moves.
+		[[nodiscard]] bool physical(std::uint64_t reference, vec head, vec& output) const noexcept
+		{
+			if (!anchored(reference) || !bounded(head)) return false;
+			output = pose_filter::add(world(latest_.basis, head), latest_.offset);
+			return bounded(output);
+		}
 		void record(int time) noexcept
 		{
 			// Command construction distinguishes a load from rendering an older

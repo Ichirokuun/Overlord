@@ -8,6 +8,7 @@
 
 #include "gsc/script_extension.hpp"
 #include "vr/gameplay/ads_sprint.hpp"
+#include "vr/gameplay/roomscale_movement.hpp"
 
 #include <utils/hook.hpp>
 
@@ -168,6 +169,10 @@ namespace movement
 		std::array<runtime_slot, 8> runtime_slots;
 		std::uint64_t runtime_use_counter{};
 		thread_local bool processing_move{};
+		// PM_WalkMove enters PM_AirMove for a jump. Room-scale following runs once
+		// for the outer move, and must not pull that jump back to the ground.
+		thread_local int move_depth{};
+		thread_local bool entered_air{};
 
 		class move_scope final
 		{
@@ -1135,14 +1140,30 @@ namespace movement
 			}
 		}
 
+		void follow_head(game::pmove_t* pm, const bool grounded)
+		{
+			if (--move_depth == 0 && !is_synthetic_actor_move(pm))
+			{
+				vr::gameplay::roomscale_movement::apply(pm, grounded);
+			}
+		}
+
 		void walk_move_stub(game::pmove_t* pm, game::pml_t* pml)
 		{
+			if (move_depth++ == 0)
+			{
+				entered_air = false;
+			}
 			process_move(pm, pml, true, [&]() { walk_move_hook.invoke<void>(pm, pml); });
+			follow_head(pm, !entered_air);
 		}
 
 		void air_move_stub(game::pmove_t* pm, game::pml_t* pml)
 		{
+			entered_air = true;
+			++move_depth;
 			process_move(pm, pml, false, [&]() { air_move_hook.invoke<void>(pm, pml); });
+			follow_head(pm, false);
 		}
 
 		void register_script_api()

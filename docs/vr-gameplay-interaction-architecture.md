@@ -425,7 +425,9 @@ Body yaw is inferred from locomotion facing, recent head yaw, hand geometry, and
 turn actions with damping and configurable recenter behavior. Exact weighting is
 pending hardware testing.
 
-Horizontal room-scale lean does not automatically move the native capsule.
+The native capsule follows horizontal room-scale movement beyond a small dead zone,
+using native collision; see [room-scale movement](vr-roomscale-movement.md). Distance
+it cannot follow remains as bounded lean.
 Head, hands, held items, and muzzle positions are checked against world and
 player bounds. The implementation must prevent or visibly resolve:
 

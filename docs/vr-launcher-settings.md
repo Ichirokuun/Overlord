@@ -26,6 +26,12 @@ Rendering and grab/stow volumes share the selected frame. Save, Launch and Reset
 use the shared choice configuration path; Reset restores inference. See
 [body-mounted equipment](vr-body-equipment.md) for scope and headset checks.
 
+## Room scale
+
+Basics > Room scale > Collision follows your body exposes `vr_roomscaleMovement`,
+default on. Save, Launch and Reset use the shared boolean configuration path. See
+[room-scale movement](vr-roomscale-movement.md) for behavior and limits.
+
 ## Handedness
 
 Basics > Handedness exposes `vr_handedness`: `right` (default) or `left`.

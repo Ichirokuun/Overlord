@@ -422,6 +422,9 @@ namespace vr::diagnostics::detail
 		output << head_status.local_position_units[1] << ',' << head_status.local_position_units[2] << '\n';
 		output << "  roomscale_origin_offset_m=" << head_status.roomscale_offset_meters[0] << ',';
 		output << head_status.roomscale_offset_meters[1] << ',' << head_status.roomscale_offset_meters[2] << '\n';
+		output << "  roomscale_body_offset_m=" << head_status.roomscale_body_meters[0] << ',';
+		output << head_status.roomscale_body_meters[1] << " head_from_capsule_m=" << head_status.head_from_body_meters[0] << ',';
+		output << head_status.head_from_body_meters[1] << '\n';
 		for (std::size_t row{}; row < head_status.local_orientation.size(); ++row)
 		{
 			output << "  local_axis[" << row << "]=" << head_status.local_orientation[row][0] << ',';
