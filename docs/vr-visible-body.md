@@ -16,7 +16,7 @@ current hand model (outfit) come first. Injured, enemy and civilian models are
 excluded. If no loaded model has a usable standing skeleton, the body stays hidden.
 
 `vr_body_status` prints the selected model, every suitable name, the last rejection
-and the current state. `vr_bodyModel` forces a loaded model by name.
+and the current state. `vr_bodyModel` forces a loaded model by name until the game closes.
 
 ## Pose
 

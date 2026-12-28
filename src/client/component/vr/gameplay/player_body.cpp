@@ -245,8 +245,14 @@ namespace vr::gameplay::player_body
 				game::DVAR_FLAG_SAVED, "Show the player's body and legs, with a shadow");
 			back_offset = dvars::register_float("vr_bodyBackOffset", .12f, 0.f, .4f,
 				game::DVAR_FLAG_SAVED, "Distance in metres from the eyes back to the visible body's shoulders");
-			model_override = dvars::register_string("vr_bodyModel", "",
-				game::DVAR_FLAG_SAVED, "Loaded model to use as the visible body; empty selects one automatically");
+			// A string default is interned immediately, and the game has not created its
+			// string-table lock yet. The first main frame is also after the config is
+			// read, so this diagnostic override is not saved.
+			scheduler::once([]
+			{
+				model_override = dvars::register_string("vr_bodyModel", "",
+					game::DVAR_FLAG_NONE, "Loaded model to use as the visible body; empty selects one automatically");
+			}, scheduler::pipeline::main);
 			scene_models::on_submit(submit);
 			scheduler::loop(refresh, scheduler::pipeline::main);
 			fastfiles::on_pre_unload([] { retire("no level loaded", true); next_search = {}; });
