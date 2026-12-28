@@ -15,6 +15,17 @@ a first-person `viewbody_*`, or a friendly `body_*`. Models matching the player'
 current hand model (outfit) come first. Injured, enemy and civilian models are
 excluded. If no loaded model has a usable standing skeleton, the body stays hidden.
 
+Mods are followed without configuration:
+
+- A mod which replaces a native model under its own name is used as is.
+- A mod which gives the player new hands is matched by name. For
+  `h2_gfl_ump9_viewhands` the choice is `h2_gfl_ump9_viewbody`, then
+  `h2_gfl_ump9_body`, then a body naming the same character, such as
+  `h2_gfl_ump9_body_winter`, and only then a native model.
+
+The choice is repeated when a script changes the hands. Leg, hip and shoulder
+measurements come from the selected skeleton. It needs the native joint names.
+
 `vr_body_status` prints the selected model, every suitable name, the last rejection
 and the current state. `vr_bodyModel` forces a loaded model by name until the game closes.
 

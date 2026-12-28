@@ -9,14 +9,57 @@
 
 namespace vr::gameplay::player_body
 {
+	// Mods add player models under their own names, e.g. "h2_gfl_ump9_viewhands"
+	// with "h2_gfl_ump9_viewbody". The hand model is the one the script selected,
+	// so a body sharing its name is the player's own. Zero means no relation.
+	inline int counterpart_score(std::string_view hands, std::string_view model) noexcept
+	{
+		constexpr auto none = std::string_view::npos;
+		constexpr std::string_view marker{"viewhands"}, viewbody{"viewbody"}, body{"body"}, player{"_player"};
+		for (auto* name : {&hands, &model}) if (name->starts_with("h2_")) name->remove_prefix(3);
+		const auto split = hands.find(marker);
+		if (split == none) return 0;
+		const auto before = hands.substr(0, split);
+		auto after = hands.substr(split + marker.size());
+		if (after == player || after.starts_with("_player_")) after.remove_prefix(player.size());
+		if (before.empty() && after.empty()) return 0;
+
+		// The same name with the other body part.
+		if (model.starts_with(before))
+			for (const auto part : {viewbody, body})
+				if (auto rest = model.substr(before.size()); rest.starts_with(part) && rest.substr(part.size()) == after)
+					return part == viewbody ? 200 : 180;
+
+		// Otherwise a body naming the same character, e.g. with an outfit suffix.
+		// Native hands are named by climate or unit, which also describe others.
+		if (before.empty() || model.find(body) == none) return 0;
+		const auto named = [&](std::string_view word)
+		{
+			for (auto at = model.find(word); at != none; at = model.find(word, at + 1))
+				if ((!at || model[at - 1] == '_') && (at + word.size() == model.size() || model[at + word.size()] == '_')) return true;
+			return false;
+		};
+		for (auto text : {before, after})
+			while (!text.empty())
+			{
+				const auto end = text.find('_');
+				if (const auto word = text.substr(0, end); !word.empty() && !named(word)) return 0;
+				text.remove_prefix(end == none ? text.size() : end + 1);
+			}
+		return model.find(viewbody) != none ? 120 : 110;
+	}
+
 	// Which loaded model can stand in for the player. Levels load different sets:
 	// some include a first-person "viewbody", others only squad members. The hand
 	// model names the player's current outfit. Zero means unsuitable.
 	inline int model_score(std::string_view hands, std::string_view model) noexcept
 	{
 		const auto has = [](std::string_view text, std::string_view part) { return text.find(part) != text.npos; };
+		const int counterpart = counterpart_score(hands, model);
+		if (counterpart >= 180) return counterpart; // Even an outfit called "wet" or "shadow".
 		for (const auto word : {"injured", "wet", "blood", "dead", "gib", "shadow", "complete", "lowpoly", "_lod", "dog"})
 			if (has(model, word)) return 0;
+		if (counterpart) return counterpart;
 		if (model.starts_with("h2_")) model.remove_prefix(3);
 		const bool first_person = model.starts_with("viewbody_");
 		if (!first_person && !model.starts_with("body_")) return 0;

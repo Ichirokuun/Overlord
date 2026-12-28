@@ -9,7 +9,7 @@ namespace player_body_tests
 	using namespace vr::gameplay::player_body;
 
 	// Proportions of a 70-unit character in an A-pose, with arbitrary bone axes.
-	inline std::vector<bone_definition> skeleton(float heading = 0)
+	inline std::vector<bone_definition> skeleton(float heading = 0, float size = 1)
 	{
 		struct joint { const char* name; int parent; vec at; };
 		const std::array<joint, 26> joints{{
@@ -27,7 +27,7 @@ namespace player_body_tests
 		const anchor placed{{120, -40, 7}, yaw_rotation(heading)}; // Neither centered nor on z=0.
 		for (std::size_t i = 0; i < joints.size(); ++i)
 			out.push_back({joints[i].name, joints[i].parent, compose(placed,
-				{joints[i].at, normalize({.1f * float(i % 5), .3f, -.2f * float(i % 3), 1})})});
+				{scale(joints[i].at, size), normalize({.1f * float(i % 5), .3f, -.2f * float(i % 3), 1})})});
 		return out;
 	}
 
@@ -101,6 +101,21 @@ namespace player_body_tests
 			for (const int bone : {2, 3, 5, 6, 8, 9}) check(pose[bone].position[2] > 100.5f, "prone legs stay above the floor");
 		}
 
+		// Modded characters are often shorter or taller than the native soldiers.
+		for (const float size : {.8f, .9f, 1.12f})
+		{
+			const auto other = bind_rig(skeleton(.7f, size));
+			animator a; input in; in.eye = {0, 0, 60}; in.dt = frame; in.units_per_meter = units;
+			bool ok = other.valid();
+			for (int i = 0; i < 90; ++i) ok &= a.update(other, in, pose);
+			check(ok && close_to(pose[8].position[2], other.ankle_height, .3f) && close_to(pose[9].position[2], other.ankle_height, .3f),
+				"other body sizes stand on the floor");
+			const float shoulders = middle(16, 17)[2];
+			// A taller one has to bend its knees to fit under the same eyes.
+			check(middle(2, 3)[2] > std::min(37 * size * .95f, 33.f) && shoulders < 55 && std::abs(shoulders - pose[10].position[2]) < 8,
+				"other body sizes stay upright below the head");
+		}
+
 		// Physical ducking must not jump between postures.
 		{
 			animator a; input in; in.floor = 0; in.dt = frame; in.units_per_meter = units;
@@ -171,6 +186,37 @@ namespace player_body_tests
 			"body selection prefers the player's outfit");
 		for (const auto name : {"body_opforce_arctic_smg", "body_militia_ar", "viewbody_tf141_injured", "viewbody_tf141_wet", "head_tf141_a", "viewhands_tf141", ""})
 			check(model_score("viewhands_tf141", name) == 0, "body selection rejects other models");
+
+		// Names from a published character mod, next to native and squad models.
+		{
+			struct expected { std::string_view hands, body; };
+			constexpr std::array loaded{
+				std::string_view{"h2_gfl_ump45_viewbody"}, std::string_view{"h2_gfl_ump9_viewbody"}, std::string_view{"h2_gfl_ump9_viewhands"},
+				std::string_view{"h2_gfl_st_ar15_viewbody"}, std::string_view{"h2_gfl_m4a1_viewbody"}, std::string_view{"h2_gfl_m4a1_body"},
+				std::string_view{"h2_gfl_m4_sopmod_ii_body"}, std::string_view{"h2_gfl_m4_sopmod_ii_viewbody_uaz"},
+				std::string_view{"h2_gfl_m4_sopmod_ii_viewbody"}, std::string_view{"h2_gfl_m4_sopmod_ii_head"},
+				std::string_view{"viewbody_arctic"}, std::string_view{"viewbody_tf141_forest"}, std::string_view{"body_us_army_assault_a"}};
+			for (const auto& [hands, body] : {expected{"h2_gfl_ump45_viewhands", "h2_gfl_ump45_viewbody"},
+				expected{"h2_gfl_ump9_viewhands", "h2_gfl_ump9_viewbody"}, expected{"h2_gfl_ump9_viewhands_player", "h2_gfl_ump9_viewbody"},
+				expected{"h2_gfl_st_ar15_viewhands", "h2_gfl_st_ar15_viewbody"}, expected{"h2_gfl_m4a1_viewhands", "h2_gfl_m4a1_viewbody"},
+				expected{"h2_gfl_m4_sopmod_ii_viewhands", "h2_gfl_m4_sopmod_ii_viewbody"}, expected{"viewhands_arctic", "viewbody_arctic"},
+				expected{"viewhands_us_army", "body_us_army_assault_a"}, expected{"viewhands_player_us_army", "body_us_army_assault_a"}})
+			{
+				const auto best = std::max_element(loaded.begin(), loaded.end(), [&](std::string_view a, std::string_view b)
+					{ return model_score(hands, a) < model_score(hands, b); });
+				check(*best == body, "body selection follows the outfit a mod or level gave the player");
+			}
+		}
+		check(model_score("h2_gfl_m4_sopmod_ii_viewhands", "h2_gfl_m4_sopmod_ii_viewbody") > model_score("h2_gfl_m4_sopmod_ii_viewhands", "h2_gfl_m4_sopmod_ii_body") &&
+			model_score("h2_gfl_m4_sopmod_ii_viewhands", "h2_gfl_m4_sopmod_ii_body") > model_score("h2_gfl_m4_sopmod_ii_viewhands", "h2_gfl_m4_sopmod_ii_viewbody_uaz") &&
+			model_score("h2_gfl_m4_sopmod_ii_viewhands", "h2_gfl_m4_sopmod_ii_viewbody_uaz") > model_score("h2_gfl_m4_sopmod_ii_viewhands", "viewbody_tf141_forest"),
+			"a mod's exact body comes before its variants and native models");
+		check(model_score("shadow_viewhands", "shadow_viewbody") > 0 && model_score("pack_viewhands_ghost", "pack_body_ghost_snow") > 0,
+			"mod bodies may use other naming layouts");
+		for (const auto name : {"h2_gfl_m4a1_viewbody", "h2_gfl_ump45_body", "h2_gfl_m4_head", "gfl_m40_body", "body_m4", "h2_gfl_m4_viewhands"})
+			check(model_score("h2_gfl_m4_viewhands", name) == 0, "body selection rejects a mod's other characters");
+		for (const auto hands : {"viewhands", "viewhands_player", "h2_viewhands", ""})
+			check(counterpart_score(hands, "viewbody") == 0 && counterpart_score(hands, "h2_gfl_ump9_body") == 0, "unnamed hands select nothing");
 
 		constexpr std::array<std::uint8_t, 12> store{0xc7, 0x83, 0x10, 0x02, 0, 0, 0x40, 0, 0, 0x01, 0x48, 0x8b};
 		constexpr std::array<std::uint8_t, 12> twice{0xb8, 0x40, 0, 0, 0x01, 0xb9, 0x40, 0, 0, 0x01, 0x90, 0x90};
