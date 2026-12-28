@@ -24,7 +24,7 @@ namespace vr::gameplay::roomscale_movement
 		constexpr int head_contents = 0x11;
 
 		game::dvar_t* option{};
-		std::atomic_bool alive{true};
+		std::atomic_bool alive{true}, on_ground{true};
 		std::array<std::atomic_uint64_t, 2> moves{}, blocks{}, ledges{}, restraints{};
 
 		bool permitted(const game::playerState_s* ps) noexcept
@@ -43,6 +43,8 @@ namespace vr::gameplay::roomscale_movement
 		}
 	}
 
+	bool grounded() noexcept { return on_ground.load(std::memory_order_relaxed); }
+
 	void apply(game::pmove_t* pm, const bool grounded) noexcept
 	{
 		const bool following = alive.load(std::memory_order_relaxed) && option && option->current.enabled;
@@ -50,6 +52,7 @@ namespace vr::gameplay::roomscale_movement
 		// 0 is client prediction and 1 the server. The caller has already excluded
 		// path-node generation, which uses a temporary state with handler 0.
 		if (!pm || !pm->ps || pm->handler < 0 || pm->handler > 1) return;
+		if (pm->handler == 0) on_ground.store(grounded, std::memory_order_relaxed);
 		auto* ps = pm->ps;
 		const auto which = pm->handler == 1 ? lane::server : lane::client;
 		const int time = pm->cmd.serverTime;

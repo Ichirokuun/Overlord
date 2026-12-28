@@ -82,6 +82,7 @@ The H2 native shadow-view initializer at `0x140727CB2` uses the rejection mask
 `0x01000040`. DObj and rigid-model visibility at `0x140723475` / `0x1407237AC`
 and shadow admission at `0x140785232` / `0x140785290` consume the same mask.
 Bit 6 supplies casting suppression independently of the first-person bit 24.
+The [visible body](vr-visible-body.md) option removes only bit 24 from that mask.
 The notebook combines it with its required skeletal-path flag `0x2000`;
 generic skeletal submissions otherwise retain their caller-selected flags.
 

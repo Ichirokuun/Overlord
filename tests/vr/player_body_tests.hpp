@@ -1,0 +1,181 @@
+#pragma once
+#include "component/vr/gameplay/player_body_pose.hpp"
+#include "component/vr/gameplay/player_body_policy.hpp"
+#include <limits>
+#include <vector>
+
+namespace player_body_tests
+{
+	using namespace vr::gameplay::player_body;
+
+	// Proportions of a 70-unit character in an A-pose, with arbitrary bone axes.
+	inline std::vector<bone_definition> skeleton(float heading = 0)
+	{
+		struct joint { const char* name; int parent; vec at; };
+		const std::array<joint, 26> joints{{
+			{"tag_origin", -1, {0, 0, 0}}, {"j_mainroot", 0, {0, 0, 38}},
+			{"j_hip_le", 1, {0, 4, 37}}, {"j_hip_ri", 1, {0, -4, 37}},
+			{"j_spinelower", 1, {0, 0, 41}}, {"j_knee_le", 2, {.6f, 4.3f, 20}}, {"j_knee_ri", 3, {.6f, -4.3f, 20}},
+			{"j_spineupper", 4, {0, 0, 46}}, {"j_ankle_le", 5, {-.6f, 4.6f, 4}}, {"j_ankle_ri", 6, {-.6f, -4.6f, 4}},
+			{"j_spine4", 7, {-.5f, 0, 51}}, {"j_ball_le", 8, {5, 4.8f, 1.2f}}, {"j_ball_ri", 9, {5, -4.8f, 1.2f}},
+			{"j_clavicle_le", 10, {0, 1, 56}}, {"j_clavicle_ri", 10, {0, -1, 56}}, {"j_neck", 10, {0, 0, 59}},
+			{"j_shoulder_le", 13, {0, 7, 56}}, {"j_shoulder_ri", 14, {0, -7, 56}}, {"j_head", 15, {0, 0, 62}},
+			{"j_elbow_le", 16, {-.5f, 14, 47.5f}}, {"j_elbow_ri", 17, {-.5f, -14, 47.5f}},
+			{"j_wrist_le", 19, {.5f, 20, 39.5f}}, {"j_wrist_ri", 20, {.5f, -20, 39.5f}},
+			{"j_knee_bulge_le", 5, {1.5f, 4.3f, 20}}, {"j_index_le", 21, {1, 22.5f, 36}}, {"j_index_ri", 22, {1, -22.5f, 36}}}};
+		std::vector<bone_definition> out;
+		const anchor placed{{120, -40, 7}, yaw_rotation(heading)}; // Neither centered nor on z=0.
+		for (std::size_t i = 0; i < joints.size(); ++i)
+			out.push_back({joints[i].name, joints[i].parent, compose(placed,
+				{joints[i].at, normalize({.1f * float(i % 5), .3f, -.2f * float(i % 3), 1})})});
+		return out;
+	}
+
+	template <class Check> void run(const Check& check)
+	{
+		const auto close_to = [](float a, float b, float tolerance = .02f) { return std::abs(a - b) <= tolerance; };
+		const auto apart = [](vec a, vec b) { return length(sub(a, b)); };
+		const auto bones = skeleton();
+		const auto r = bind_rig(bones);
+		check(r.valid() && close_to(r.shoulders[2], 56, .2f) && close_to(r.ankle_height, 4.1f, .2f) && r.spine_count == 3,
+			"player body binds a standing skeleton");
+		const auto turned = bind_rig(skeleton(1.9f));
+		check(turned.valid() && apart(turned.bind[11].position, r.bind[11].position) < .02f && turned.bind[11].position[0] > 3,
+			"player body normalizes the model's heading");
+		{
+			auto bad = bones; bad[5].name = "missing";
+			auto lying = bones; for (auto& b : lying) b.bind = compose({{}, pitch_rotation(1.57f)}, b.bind);
+			auto broken = bones; broken[8].parent = 9;
+			auto infinite = bones; infinite[4].bind.position[1] = std::numeric_limits<float>::infinity();
+			check(!bind_rig(bad).valid() && !bind_rig(lying).valid() && !bind_rig(broken).valid() &&
+				!bind_rig(infinite).valid() && !bind_rig({}).valid(), "player body rejects unsuitable skeletons");
+		}
+
+		constexpr float units = 39.37f, frame = 1.f / 90;
+		std::array<anchor, 255> pose{};
+		const auto lengths_kept = [&]
+		{
+			for (const auto& leg : r.legs)
+				if (!close_to(apart(pose[leg.root].position, pose[leg.middle].position), apart(r.bind[leg.root].position, r.bind[leg.middle].position)) ||
+					!close_to(apart(pose[leg.middle].position, pose[leg.end].position), apart(r.bind[leg.middle].position, r.bind[leg.end].position)))
+					return false;
+			return true;
+		};
+		const auto settle = [&](float height, float yaw)
+		{
+			animator a;
+			input in; in.eye = {500, 900, 100 + height}; in.floor = 100; in.yaw = yaw; in.dt = frame; in.units_per_meter = units;
+			bool ok = true;
+			for (int i = 0; i < 90; ++i) ok &= a.update(r, in, pose);
+			return ok;
+		};
+		const auto middle = [&](int a, int b) { return mix(pose[a].position, pose[b].position, .5f); };
+
+		for (const float yaw : {0.f, 2.4f, -1.1f})
+		{
+			const vec forward{std::cos(yaw), std::sin(yaw), 0}, left{-std::sin(yaw), std::cos(yaw), 0};
+			check(settle(60, yaw) && lengths_kept(), "standing body keeps its bone lengths");
+			const auto hips = middle(2, 3), feet = middle(8, 9);
+			check(close_to(pose[8].position[2], 104.1f, .3f) && close_to(pose[9].position[2], 104.1f, .3f), "standing feet rest on the floor");
+			check(dot(sub(hips, {500, 900, 0}), forward) < -3 && dot(sub(hips, {500, 900, 0}), forward) > -7 && hips[2] > 133,
+				"standing torso hangs just behind the eyes");
+			check(std::abs(dot(sub(feet, hips), forward)) < 3 && dot(sub(pose[8].position, pose[9].position), left) > 6,
+				"standing feet stay under the hips");
+			check(dot(sub(pose[11].position, pose[8].position), forward) > 4, "toes point where the body faces");
+			for (const int bone : {19, 20, 21, 22, 24, 25, 18})
+			{
+				const auto from_chest = sub(pose[bone].position, mix(hips, pose[10].position, .5f));
+				check(std::abs(dot(from_chest, forward)) < 5 && std::abs(dot(from_chest, left)) < 6, "body arms stay inside the torso");
+			}
+			check(apart(pose[23].position, pose[5].position) < 1, "helper bones follow their joint");
+			check(dot(sub(pose[23].position, pose[5].position), forward) > .6f, "legs do not twist about their length");
+
+			check(settle(40, yaw) && lengths_kept(), "crouched body keeps its bone lengths");
+			const auto low = middle(2, 3);
+			check(low[2] < 125 && low[2] > 106 && dot(sub(middle(5, 6), low), forward) > 5, "crouching bends the knees forward");
+			check(close_to(pose[8].position[2], 104.1f, .4f), "crouched feet rest on the floor");
+
+			check(settle(11, yaw) && lengths_kept(), "prone body keeps its bone lengths");
+			const auto flat = middle(2, 3);
+			check(flat[2] < 109 && dot(sub(middle(8, 9), {500, 900, 0}), forward) < -40, "prone legs trail behind the head");
+			for (const int bone : {2, 3, 5, 6, 8, 9}) check(pose[bone].position[2] > 100.5f, "prone legs stay above the floor");
+		}
+
+		// Physical ducking must not jump between postures.
+		{
+			animator a; input in; in.floor = 0; in.dt = frame; in.units_per_meter = units;
+			float largest{}; vec last{}; bool ok = true;
+			for (int i = 0; i <= 600; ++i)
+			{
+				in.eye = {0, 0, 66 - 58.f * float(i) / 600};
+				ok &= a.update(r, in, pose) && lengths_kept();
+				for (const int bone : {2, 3, 5, 6}) ok &= pose[bone].position[2] > 2;
+				if (i) largest = std::max(largest, apart(pose[r.pelvis].position, last));
+				last = pose[r.pelvis].position;
+			}
+			check(ok && largest < .5f, "posture changes continuously and stays above the floor");
+		}
+
+		// Feet are planted in the world while they carry weight.
+		for (const float speed : {50.f, 110.f, 190.f, 285.f}) for (const float course : {0.f, 1.57f, 3.14f})
+		{
+			animator a; input in; in.floor = 0; in.dt = frame; in.units_per_meter = units;
+			std::array<vec, 2> last{}; float slide{}, highest{}; int steps{}; std::array<bool, 2> raised{}; bool ok = true;
+			for (int i = 0; i < 360; ++i)
+			{
+				const float t = float(i) * frame;
+				in.eye = {speed * t * std::cos(course), speed * t * std::sin(course), 60};
+				ok &= a.update(r, in, pose) && lengths_kept();
+				for (unsigned s = 0; s < 2; ++s)
+				{
+					const auto foot = pose[r.legs[s].end].position;
+					const bool up_now = foot[2] > r.ankle_height + .35f;
+					if (i > 90 && !up_now && !raised[s]) slide = std::max(slide, std::hypot(foot[0] - last[s][0], foot[1] - last[s][1]));
+					if (i > 90 && up_now && !raised[s]) ++steps;
+					raised[s] = up_now; last[s] = foot; highest = std::max(highest, foot[2]);
+				}
+			}
+			check(ok && highest < 24, "walking keeps a valid pose");
+			check(steps >= 4 && steps <= 18, "walking takes a plausible number of steps");
+			check(slide < speed * frame * .75f, "planted feet do not glide with the body");
+		}
+		{
+			gait g; std::array<placed_foot, 2> feet = g.update({}, 0, true, 4.6f, frame);
+			const auto before = feet;
+			for (int i = 0; i < 30; ++i) feet = g.update({1.5f, 0, 0}, .3f, true, 4.6f, frame);
+			check(apart(feet[0].position, before[0].position) < .01f && apart(feet[1].position, before[1].position) < .01f,
+				"small sway does not move the feet");
+			bool both{};
+			for (int i = 0; i < 120; ++i)
+			{
+				feet = g.update({1.5f, 0, 0}, 1.2f, true, 4.6f, frame);
+				both |= feet[0].lift > .2f && feet[1].lift > .2f;
+			}
+			check(!both && std::abs(feet[0].yaw - 1.2f) < .3f && std::abs(feet[1].yaw - 1.2f) < .3f, "turning in place steps one foot at a time");
+			feet = g.update({900, 0, 40}, 0, true, 4.6f, frame);
+			check(close_to(feet[0].position[0], 900) && close_to(feet[0].position[2], 40) && feet[0].lift == 0, "teleport starts a new stance");
+			for (int i = 0; i < 40; ++i) feet = g.update({900 + 2.f * float(i), 0, 60}, 0, false, 4.6f, frame);
+			check(close_to(feet[0].position[0], 978, 4.f) && feet[0].lift > 1, "airborne feet travel with the body");
+		}
+		{
+			animator a; input in; in.eye = {0, 0, 60}; in.units_per_meter = units; in.dt = frame;
+			in.eye[0] = std::numeric_limits<float>::quiet_NaN();
+			check(!a.update(r, in, pose), "invalid tracking hides the body");
+			in.eye[0] = 0;
+			check(a.update(r, in, pose), "the body recovers after invalid tracking");
+		}
+
+		check(model_score("viewhands_arctic", "viewbody_arctic") > model_score("viewhands_arctic", "body_tf141_arctic_a") &&
+			model_score("viewhands_us_army", "body_us_army_assault_a") > model_score("viewhands_us_army", "viewbody_tf141_forest") &&
+			model_score("viewhands_us_army", "viewbody_tf141_forest") > model_score("viewhands_us_army", "body_tf141_assault_a"),
+			"body selection prefers the player's outfit");
+		for (const auto name : {"body_opforce_arctic_smg", "body_militia_ar", "viewbody_tf141_injured", "viewbody_tf141_wet", "head_tf141_a", "viewhands_tf141", ""})
+			check(model_score("viewhands_tf141", name) == 0, "body selection rejects other models");
+
+		constexpr std::array<std::uint8_t, 12> store{0xc7, 0x83, 0x10, 0x02, 0, 0, 0x40, 0, 0, 0x01, 0x48, 0x8b};
+		constexpr std::array<std::uint8_t, 12> twice{0xb8, 0x40, 0, 0, 0x01, 0xb9, 0x40, 0, 0, 0x01, 0x90, 0x90};
+		constexpr std::array<std::uint8_t, 12> other{0xc7, 0x83, 0x10, 0x02, 0, 0, 0x40, 0, 0, 0x02, 0x48, 0x8b};
+		check(find_shadow_mask(store) == 6 && !find_shadow_mask(twice) && !find_shadow_mask(other) && !find_shadow_mask({}),
+			"shadow mask lookup accepts one exact operand");
+	}
+}

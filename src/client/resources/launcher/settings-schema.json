@@ -61,6 +61,22 @@
     "description": "settings.roomscaleMovementHint"
   },
   {
+    "name": "vr_visibleBody",
+    "category": "basics",
+    "group": "settings.playerBody",
+    "label": "settings.visibleBody",
+    "type": "toggle",
+    "description": "settings.visibleBodyHint"
+  },
+  {
+    "name": "vr_firstPersonShadows",
+    "category": "basics",
+    "group": "settings.playerBody",
+    "label": "settings.firstPersonShadows",
+    "type": "toggle",
+    "description": "settings.firstPersonShadowsHint"
+  },
+  {
     "name": "vr_desktopEye",
     "category": "basics",
     "group": "settings.stabilization",

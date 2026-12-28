@@ -144,6 +144,8 @@ namespace vr::settings
 	inline constexpr boolean_setting chambering_guide{"vr_chamberingGuide", false};
 	inline constexpr boolean_setting physical_ladders{"vr_physicalLadders", true};
 	inline constexpr boolean_setting roomscale_movement{"vr_roomscaleMovement", true};
+	inline constexpr boolean_setting visible_body{"vr_visibleBody", true};
+	inline constexpr boolean_setting first_person_shadows{"vr_firstPersonShadows", true};
 	inline constexpr boolean_setting smart_ammo_selection{"vr_smartAmmoSelection", true};
 	inline constexpr boolean_setting discard_ammo_penalty{"vr_discardAmmoPenalty", false};
 	inline constexpr boolean_setting hide_hud{"vr_hideHud", false};
@@ -173,6 +175,8 @@ namespace vr::settings
 		                              chambering_guide,
 		                              physical_ladders,
 		                              roomscale_movement,
+		                              visible_body,
+		                              first_person_shadows,
 		                              smart_ammo_selection,
 		                              discard_ammo_penalty,
 		                              hide_hud,

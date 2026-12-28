@@ -32,6 +32,12 @@ Basics > Room scale > Collision follows your body exposes `vr_roomscaleMovement`
 default on. Save, Launch and Reset use the shared boolean configuration path. See
 [room-scale movement](vr-roomscale-movement.md) for behavior and limits.
 
+## Visible body
+
+Basics > Your body exposes `vr_visibleBody` and `vr_firstPersonShadows`, both
+default on. Save, Launch and Reset use the shared boolean configuration path. See
+[visible body](vr-visible-body.md) for behavior and limits.
+
 ## Handedness
 
 Basics > Handedness exposes `vr_handedness`: `right` (default) or `left`.

@@ -29,7 +29,9 @@ namespace scene_models
 		// native render origin while applying the pose, including cache reuse.
 		// model_scale describes the matching local mesh to the observer; the
 		// supplied world-space bones already include their positional size.
-		bool submit(std::span<const game::DObjAnimMat> world_bones,unsigned flags=0,float model_scale=1.f);
+		bool submit(std::span<const game::DObjAnimMat> world_bones,unsigned flags=0,float model_scale=1.f,
+			const std::array<float,3>* lighting_origin=nullptr);
+		// lighting_origin defaults to the root bone.
 		// Called with the DObj lock held at the existing skeleton boundary, after
 		// native evaluation and before any skin jobs are published.
 		static bool owns(const void*) noexcept;

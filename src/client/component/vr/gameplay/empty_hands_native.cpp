@@ -182,14 +182,21 @@ namespace vr::gameplay::hands::empty_native
 			return !resolve_rig({&definition,1},{bones.data(),model->numBones},rig_kind::hands_only).rejection;
 		}
 
-		game::XModel* character_model()
+		std::string_view selected_character() noexcept
 		{
 			// Same character selector as native CG_UpdateViewWeapon: PS +0x3e is
 			// the hand-model configstring index, independent of the selected gun.
 			const auto index=*reinterpret_cast<const std::uint16_t*>(predicted_state+0x3e);
-			if (!index || index>=2048) return nullptr;
+			if (!index || index>=2048) return {};
 			const auto* name=utils::hook::invoke<const char*>(config_string,index+0xa81);
-			if (!name || !*name || strnlen_s(name,256)==256) return nullptr;
+			if (!name || !*name || strnlen_s(name,256)==256) return {};
+			return name;
+		}
+		game::XModel* character_model()
+		{
+			const auto selected=selected_character();
+			if (selected.empty()) return nullptr;
+			const auto* name=selected.data(); // Native null-terminated config string.
 			auto* model=game::DB_FindXAssetHeader(game::ASSET_TYPE_XMODEL,name,0).model;
 			return model && model->name && std::string_view(model->name)==name ? model : nullptr;
 		}
@@ -440,6 +447,11 @@ namespace vr::gameplay::hands::empty_native
 			std::array<std::uint8_t,N> mask; mask.fill(0xff);
 			return bool(utils::hook_validation::verify_masked_bytes(reinterpret_cast<void*>(address),{bytes.data(),mask.data(),N}));
 		}
+	}
+	std::string character_name()
+	{
+		if (!installed || !game::CL_IsCgameInitialized()) return {};
+		return std::string(selected_character());
 	}
 	bool owns(const void* value) noexcept { return value && published_object.load()==value; }
 	std::uint64_t resource_generation() noexcept { return builds.load(); }

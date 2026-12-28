@@ -121,7 +121,8 @@ namespace scene_models
 			data.accepted=refined?matrices:nullptr;return;
 		}
 	}
-	bool skeletal_model::submit(std::span<const game::DObjAnimMat> bones,unsigned flags,float model_scale)
+	bool skeletal_model::submit(std::span<const game::DObjAnimMat> bones,unsigned flags,float model_scale,
+		const std::array<float,3>* lighting_origin)
 	{
 		if(!data_ || bones.size()!=data_->count || !std::isfinite(model_scale) || model_scale<=0)return false;
 		for(const auto& b:bones)
@@ -144,7 +145,7 @@ namespace scene_models
 		bool accepted{};{const std::lock_guard lock(data.mutex);accepted=matrices && matrices==data.accepted;}
 		utils::hook::invoke<void>(unlock_object,data.object.data());
 		if(!accepted){data.visible=false;return false;}
-		auto light=origin;game::R_AddDObjToScene(data.object.data(),&data.pose,scene_begin+data.slot,flags|force_skeletal_scene,light.data(),0.f,0,0);
+		auto light=lighting_origin?*lighting_origin:origin;game::R_AddDObjToScene(data.object.data(),&data.pose,scene_begin+data.slot,flags|force_skeletal_scene,light.data(),0.f,0,0);
 		data.visible=true;return true;
 	}
 }

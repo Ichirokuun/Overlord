@@ -25,6 +25,7 @@
 #include "../grip_presenter.hpp"
 #include "native_rig.hpp"
 #include "../scripted_arms_runtime.hpp"
+#include "../player_body.hpp"
 #include "../campaign/cliffhanger/physical.hpp"
 #include "../ladder_runtime.hpp"
 #include "../campaign/ending/runtime.hpp"
@@ -2097,6 +2098,7 @@ namespace vr::gameplay::hands
 			text << weapons::viewmodel_visibility::status() << first_person_mesh_size::status();
 			text << empty_native::status();
 			text << scripted_arms::status();
+			text << player_body::status() << first_person_shadow::status();
 			return text.str();
 		}
 
