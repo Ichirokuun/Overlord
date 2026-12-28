@@ -25,9 +25,12 @@ Mods are followed without configuration:
 
 The choice is repeated when a script changes the hands. Leg, hip and shoulder
 measurements come from the selected skeleton. It needs the native joint names.
+Squad models hang the arms from the spine. First-person bodies hang them from
+`tag_view`/`tag_torso`, beside the pelvis; that branch is carried by the chest.
 
-`vr_body_status` prints the selected model, every suitable name, the last rejection
-and the current state. `vr_bodyModel` forces a loaded model by name until the game closes.
+`vr_body_status` prints the selected model, every suitable name, why better matches
+were rejected and the current state. It also saves this, with the skeletons of the
+rejected models, to `minidumps/overlord-body.txt`. `vr_bodyModel` forces a loaded model by name until the game closes.
 
 ## Pose
 

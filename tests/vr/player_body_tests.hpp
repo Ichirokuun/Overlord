@@ -31,6 +31,26 @@ namespace player_body_tests
 		return out;
 	}
 
+	// The same character with the topology of the native first-person bodies: the
+	// arms hang from the camera, outside the pelvis, and come before the spine.
+	inline std::vector<bone_definition> first_person_skeleton(float heading = 0)
+	{
+		const auto source = skeleton(heading);
+		const auto view = [&](const char* name, int parent) { return bone_definition{name, parent, source[10].bind}; };
+		std::vector<bone_definition> out{source[0], source[1], view("tag_view", 0), view("tag_ads", 2), view("tag_torso", 3), view("tag_sync", 0)};
+		std::vector<int> moved(source.size(), -1);
+		moved[0] = 0; moved[1] = 1;
+		for (const bool arms : {true, false}) for (std::size_t i = 2; i < source.size(); ++i)
+		{
+			const auto has = [&](std::string_view text) { return source[i].name.find(text) != std::string_view::npos; };
+			if ((has("clavicle") || has("shoulder") || has("elbow") || has("wrist") || has("index")) != arms) continue;
+			moved[i] = static_cast<int>(out.size());
+			out.push_back(source[i]);
+			out.back().parent = has("clavicle") ? 4 : moved[static_cast<std::size_t>(source[i].parent)];
+		}
+		return out;
+	}
+
 	template <class Check> void run(const Check& check)
 	{
 		const auto close_to = [](float a, float b, float tolerance = .02f) { return std::abs(a - b) <= tolerance; };
@@ -53,6 +73,31 @@ namespace player_body_tests
 
 		constexpr float units = 39.37f, frame = 1.f / 90;
 		std::array<anchor, 255> pose{};
+		{
+			// Attaching the camera branch must give the squad model's exact pose.
+			const auto ordinary = skeleton(.4f), split = first_person_skeleton(.4f);
+			const auto a = bind_rig(ordinary), b = bind_rig(split);
+			check(a.valid() && b.valid() && split.size() == ordinary.size() + 4, "a first-person body binds");
+			for (const float height : {60.f, 40.f, 11.f})
+			{
+				animator first, second; input in; in.eye = {500, 900, 100 + height}; in.floor = 100; in.yaw = 2.1f; in.dt = frame; in.units_per_meter = units;
+				std::array<anchor, 255> other{};
+				bool same = true;
+				for (int i = 0; i < 30; ++i) same &= first.update(a, in, pose) && second.update(b, in, other);
+				for (std::size_t i = 0; i < split.size(); ++i)
+				{
+					for (std::size_t n = 0; n < ordinary.size(); ++n) if (ordinary[n].name == split[i].name)
+						same &= apart(pose[n].position, other[i].position) < .02f &&
+							std::abs(std::abs(pose[n].rotation[0] * other[i].rotation[0] + pose[n].rotation[1] * other[i].rotation[1] +
+								pose[n].rotation[2] * other[i].rotation[2] + pose[n].rotation[3] * other[i].rotation[3]) - 1) < .001f;
+					if (i == 2 || i == 4) same &= apart(other[i].position, pose[10].position) < .02f;
+				}
+				check(same, "a first-person body moves like a squad model");
+			}
+			auto odd = ordinary; odd[16].parent = 5;
+			auto loose = ordinary; loose[2].parent = 0;
+			check(!bind_rig(odd).valid() && !bind_rig(loose).valid(), "arms on a leg and legs without a pelvis are rejected");
+		}
 		const auto lengths_kept = [&]
 		{
 			for (const auto& leg : r.legs)

@@ -31,12 +31,17 @@ namespace vr::gameplay::player_body
 		int count{}, pelvis{-1}, chest{-1}, head{-1}, spine_count{};
 		std::array<int, 3> spine{-1, -1, -1};
 		std::array<limb, 2> legs{}, arms{}; // left, right
-		std::array<int, 255> parent{};
+		std::array<int, 255> parent{}; // Detached branches are joined to the torso; order is arbitrary.
 		std::array<anchor, 255> bind{};
 		vec shoulders{}, hips{};
 		float ankle_height{}, leg_length{}, foot_spread{}, shoulder_half_width{};
 		const char* rejection{"not bound"};
 		[[nodiscard]] bool valid() const noexcept { return !rejection; }
+		[[nodiscard]] bool below(int bone, int root) const noexcept // Includes the root itself.
+		{
+			for (; bone >= 0; bone = parent[bone]) if (bone == root) return true;
+			return false;
+		}
 	};
 
 	inline quat yaw_rotation(float yaw) noexcept { return {0, 0, std::sin(yaw * .5f), std::cos(yaw * .5f)}; }
@@ -80,11 +85,7 @@ namespace vr::gameplay::player_body
 		for (const auto name : {"j_spinelower", "j_spineupper", "j_spine4"})
 			if (const int i = find(name); i >= 0) out.spine[out.spine_count++] = i;
 		if (out.pelvis < 0) return reject("no pelvis");
-		const auto below = [&](int bone, int root)
-		{
-			for (; bone >= 0; bone = out.parent[bone]) if (bone == root) return true;
-			return false;
-		};
+		const auto below = [&](int bone, int root) { return out.below(bone, root); };
 		for (unsigned side = 0; side < 2; ++side)
 		{
 			std::array<int, 6> found{};
@@ -93,8 +94,8 @@ namespace vr::gameplay::player_body
 			out.legs[side] = {found[0], found[1], found[2]};
 			out.arms[side] = {found[3], found[4], found[5]};
 			for (const auto& l : {out.legs[side], out.arms[side]})
-				if (!below(l.root, out.pelvis) || !below(l.middle, l.root) || !below(l.end, l.middle))
-					return reject("unsupported limb hierarchy");
+				if (!below(l.middle, l.root) || !below(l.end, l.middle)) return reject("unsupported limb hierarchy");
+			if (!below(out.legs[side].root, out.pelvis)) return reject("legs outside the pelvis");
 		}
 		int previous = out.pelvis;
 		for (int i = 0; i < out.spine_count; ++i)
@@ -103,9 +104,22 @@ namespace vr::gameplay::player_body
 			previous = out.spine[i];
 		}
 		out.chest = previous;
-		for (const auto& arm : out.arms) if (!below(arm.root, out.chest)) return reject("arms outside the chest");
 		for (const auto& leg : out.legs)
+		{
 			if (out.spine_count && below(leg.root, out.spine[0])) return reject("legs inside the spine");
+			for (const auto& arm : out.arms) if (below(arm.root, leg.root)) return reject("arms inside a leg");
+		}
+		// First-person bodies hang both arms from tag_view/tag_torso, beside the
+		// pelvis, because scripts animate them with the camera. Join that branch to
+		// the chest, and any other loose one to the pelvis. No cycle is possible:
+		// the branch starts below the last ancestor it shares with its new parent.
+		const auto join = [&](int bone, int body)
+		{
+			while (out.parent[bone] >= 0 && !below(body, out.parent[bone])) bone = out.parent[bone];
+			out.parent[bone] = body;
+		};
+		for (const auto& arm : out.arms) join(arm.root, out.chest);
+		for (int i = 0; i < out.count; ++i) if (!below(out.pelvis, i) && !below(i, out.pelvis)) join(i, out.pelvis);
 
 		const auto at = [&](int bone) { return out.bind[bone].position; };
 		auto left = sub(at(out.legs[0].root), at(out.legs[1].root));
@@ -304,12 +318,7 @@ namespace vr::gameplay::player_body
 		inline void carry(const rig& r, int root, anchor target, std::span<anchor> pose) noexcept
 		{
 			const auto delta = compose(target, inverse(pose[root]));
-			std::array<bool, 255> member{};
-			for (int i = root; i < r.count; ++i)
-			{
-				member[i] = i == root || (r.parent[i] >= root && member[r.parent[i]]);
-				if (member[i]) pose[i] = compose(delta, pose[i]);
-			}
+			for (int i = 0; i < r.count; ++i) if (r.below(i, root)) pose[i] = compose(delta, pose[i]);
 		}
 		inline void turn(const rig& r, int root, quat rotation, std::span<anchor> pose) noexcept
 		{
@@ -351,7 +360,7 @@ namespace vr::gameplay::player_body
 		const float hips = mix(pose[r.legs[0].root].position, pose[r.legs[1].root].position, .5f)[2] + offset[2];
 		offset[2] += std::clamp(hips, 4.5f, r.ankle_height + r.leg_length * .985f) - hips;
 		for (int i = 0; i < r.count; ++i)
-			if (i >= r.pelvis) pose[i].position = add(pose[i].position, offset); // Leaves a model root on the floor.
+			if (r.below(i, r.pelvis)) pose[i].position = add(pose[i].position, offset); // Leaves a model root on the floor.
 
 		for (unsigned side = 0; side < 2; ++side)
 		{

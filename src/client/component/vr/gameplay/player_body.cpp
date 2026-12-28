@@ -19,6 +19,7 @@
 #include "game/dvars.hpp"
 #include "game/game.hpp"
 #include "loader/component_loader.hpp"
+#include <utils/io.hpp>
 #include <mutex>
 
 namespace vr::gameplay::player_body
@@ -38,7 +39,7 @@ namespace vr::gameplay::player_body
 		std::unique_ptr<scene_models::skeletal_model> model;
 		rig skeleton;
 		animator motion;
-		std::string model_name, chosen_for, last_rejection;
+		std::string model_name, chosen_for, rejections, skeletons; // Better matches which failed.
 		std::vector<std::string> loaded; // Suitable names, for vr_body_status.
 		clock::time_point last_frame{};
 
@@ -76,6 +77,21 @@ namespace vr::gameplay::player_body
 					{{b.trans[0], b.trans[1], b.trans[2]}, {b.quat[0], b.quat[1], b.quat[2], b.quat[3]}}};
 			}
 			return bind_rig({bones.data(), source.numBones});
+		}
+
+		std::string describe(const game::XModel& source)
+		{
+			auto out = std::format("model={} bones={} roots={} composites={} flags={:#x}\n", source.name, source.numBones,
+				source.numRootBones, source.numCompositeModels, static_cast<unsigned>(source.flags));
+			if (!source.boneNames || !source.parentList || !source.baseMat) return out;
+			for (int i = 0; i < source.numBones; ++i)
+			{
+				const auto* name = game::SL_ConvertToString(source.boneNames[i]);
+				const auto& b = source.baseMat[i];
+				out += std::format("{} {} parent={} at={:.2f},{:.2f},{:.2f}\n", i, name ? name : "?",
+					i >= source.numRootBones ? i - source.parentList[i - source.numRootBones] : -1, b.trans[0], b.trans[1], b.trans[2]);
+			}
+			return out;
 		}
 
 		std::vector<candidate> find_candidates(const std::string& hands_name)
@@ -137,13 +153,19 @@ namespace vr::gameplay::player_body
 				candidates.clear();
 				if (asset && asset->name && std::string_view(asset->name) == chosen) candidates.push_back({chosen, asset, 1000});
 			}
-			std::string failure = candidates.empty() ? "no suitable model loaded" : "";
+			std::string failures = candidates.empty() ? "no suitable model loaded" : "", details;
+			int described{};
+			const auto fail = [&](const candidate& c, const char* reason)
+			{
+				failures += std::format("{}{}: {}", failures.empty() ? "" : "; ", c.name, reason);
+				if (described++ < 4) details += describe(*c.model);
+			};
 			for (const auto& c : candidates)
 			{
 				const auto bound = read_rig(*c.model);
-				if (!bound.valid()) { failure = c.name + ": " + bound.rejection; continue; }
+				if (!bound.valid()) { fail(c, bound.rejection); continue; }
 				auto created = std::make_unique<scene_models::skeletal_model>();
-				if (!created->create(c.model)) { failure = c.name + ": native skeleton rejected"; continue; }
+				if (!created->create(c.model)) { fail(c, "native skeleton rejected"); continue; }
 				{
 					const std::lock_guard lock(mutex);
 					model = std::move(created);
@@ -152,7 +174,8 @@ namespace vr::gameplay::player_body
 					model_name = c.name;
 					chosen_for = key;
 					loaded = std::move(names);
-					last_rejection = failure;
+					rejections = std::move(failures);
+					skeletons = std::move(details);
 					state = "ready";
 				}
 				console::info("[VR body] Using %s\n", c.name.c_str());
@@ -161,7 +184,8 @@ namespace vr::gameplay::player_body
 			next_search = now + 5s;
 			const std::lock_guard lock(mutex);
 			loaded = std::move(names);
-			last_rejection = failure;
+			rejections = std::move(failures);
+			skeletons = std::move(details);
 			state = "no usable body in this level";
 		}
 
@@ -229,9 +253,9 @@ namespace vr::gameplay::player_body
 	{
 		const auto hands_name = hands::empty_native::character_name();
 		const std::lock_guard lock(mutex);
-		auto out = std::format("player_body enabled={} state={} model={} bones={} hands={} submitted={} rejected={} last_rejection={}\n",
+		auto out = std::format("player_body enabled={} state={} model={} bones={} hands={} submitted={} rejected={}\nplayer_body_rejections {}\n",
 			enabled && enabled->current.enabled, state.load(), model_name.empty() ? "none" : model_name, skeleton.count,
-			hands_name.empty() ? "none" : hands_name, submitted.load(), rejected.load(), last_rejection.empty() ? "none" : last_rejection);
+			hands_name.empty() ? "none" : hands_name, submitted.load(), rejected.load(), rejections.empty() ? "none" : rejections);
 		out += "player_body_candidates";
 		for (const auto& name : loaded) out += ' ' + name;
 		return out + '\n';
@@ -258,7 +282,13 @@ namespace vr::gameplay::player_body
 			fastfiles::on_pre_unload([] { retire("no level loaded", true); next_search = {}; });
 			command::add("vr_body_status", []
 			{
-				console::info("%s%s", status().c_str(), first_person_shadow::status().c_str());
+				auto report = status() + first_person_shadow::status();
+				console::info("%s", report.c_str());
+				{
+					const std::lock_guard lock(mutex);
+					report += skeletons;
+				}
+				scheduler::once([report] { utils::io::write_file_atomic("minidumps/overlord-body.txt", report); }, scheduler::pipeline::async);
 			});
 		}
 		void pre_destroy() override { alive = false; }
