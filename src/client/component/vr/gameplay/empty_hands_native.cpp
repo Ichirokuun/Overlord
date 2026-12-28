@@ -46,13 +46,8 @@ namespace vr::gameplay::hands::empty_native
 		// or the empty hands' 3999 entry, for the additional stored skeletons.
 		constexpr unsigned stored_scene_begin=4000,scene_entity_capacity=4032;
 		static_assert(stored_scene_begin+weapons::carry::visible_instance_capacity<=scene_entity_capacity);
-		// Lamp shadows skip "none", so hands which cast shadows use another number.
-		unsigned left_scene_entity() noexcept {return first_person_shadow::active() ? lamp_shadow::hands_object : scene_entity;}
-		void link_lamps(unsigned entity,const vec& head) noexcept
-		{
-			// A sphere around the head covers the arms and a held weapon.
-			if(first_person_shadow::active())lamp_shadow::link(entity,{head[0],head[1],head[2]},48.f);
-		}
+		// The first-person route's flags. World objects need only the skeletal flag.
+		constexpr unsigned first_person_flags=0x1000800,world_flags=0x2000;
 		struct model_entry { game::XModel* model; std::uint32_t tag; std::uint8_t collision; std::byte pad[3]; };
 		static_assert(sizeof(model_entry)==16);
 		struct alignas(16) object_storage { std::array<std::byte,0x240> bytes{}; };
@@ -277,6 +272,21 @@ namespace vr::gameplay::hands::empty_native
 			value.weapon_hidden=weapons::combine_part_masks(value.initial_hidden,hidden);
 			return true;
 		}
+		// Hands and held weapons cast lamp shadows only as ordinary world objects,
+		// like stowed weapons and the visible body. vr_handShadowRoute: 1 world object,
+		// 2 first-person submission with world flags, 0 native first-person object.
+		void submit_held(object_storage& value,pose_storage& placement,vr::hand holder,const vec& head)
+		{
+			const int route=first_person_shadow::hand_route();
+			const bool left=holder==vr::hand::left;
+			const unsigned native=left ? scene_entity : scene_entity-1;
+			const unsigned entity=route ? lamp_shadow::hands_object+(left ? 0u : 1u) : native;
+			auto light=head;
+			if(route==1)game::R_AddDObjToScene(&value,&placement,entity,world_flags,light.data(),0.f,0,0);
+			else submit_hook.invoke<void>(&value,&placement,entity,route ? world_flags : first_person_flags,light.data(),0.f,0,0);
+			// A sphere around the head covers the arms and a held weapon.
+			if(route)lamp_shadow::link(entity,{head[0],head[1],head[2]},48.f);
+		}
 		void add_owned(const head_pose_bridge::spatial_frame& spatial,bool include_held)
 		{
 			const auto held=weapons::carry::visible_instances(include_held);
@@ -343,12 +353,10 @@ namespace vr::gameplay::hands::empty_native
 				const bool solved=matrices && v.matrices.load()==matrices && v.epoch.load()==epoch;
 				utils::hook::invoke<void>(unlock_object,&v.object);
 				if (!solved) {v.visible=false;++weapon_rejections;continue;}
-				const unsigned entity=stowed ? stored_scene_begin+unsigned(slot-weapon_objects.data()) :
-					carried.owner.holding_hand()==vr::hand::left ? left_scene_entity() : scene_entity-1;
 				// Storage owns an ordinary world-depth skeleton, never hand/firing authority.
 				auto light=spatial.head_position;
-				if(stowed)game::R_AddDObjToScene(&v.object,&v.pose,entity,scene_models::no_cast_shadow,light.data(),0.f,0,0);
-				else {submit_hook.invoke<void>(&v.object,&v.pose,entity,0x1000800,light.data(),0.f,0,0);link_lamps(entity,spatial.head_position);}
+				if(stowed)game::R_AddDObjToScene(&v.object,&v.pose,stored_scene_begin+unsigned(slot-weapon_objects.data()),scene_models::no_cast_shadow,light.data(),0.f,0,0);
+				else submit_held(v.object,v.pose,carried.owner.holding_hand(),spatial.head_position);
 				v.visible=true; ++weapon_submissions;
 			}
 		}
@@ -357,6 +365,28 @@ namespace vr::gameplay::hands::empty_native
 			const bool firearm=filter_native_firearms && !suppress_native && firearm_object(obj);
 			if(firearm)++suppressed_firearms;
 			if (!suppress_legacy_viewmodel(filter_native_firearms || suppress_native,suppress_native,firearm)) submit_hook.invoke<void>(obj,placement,entity,flags,light,scale,a,b);
+		}
+
+		void describe_materials(std::string& out,const char* role,const game::XModel* root,int depth=0)
+		{
+			game::XModel model{};
+			if(!root || !utils::native_memory::read_bytes(&model,root,sizeof(model)))return;
+			out+=std::format("shadow_materials {} model={} flags={:#x} lods={} surfaces={}\n",role,model.name ? model.name : "?",
+				unsigned(std::uint16_t(model.flags)),int(model.numLods),int(model.numsurfs));
+			for(unsigned i=0;model.materialHandles && i<model.numsurfs;++i)
+			{
+				const game::Material* material{};
+				if(!utils::native_memory::read_bytes(&material,model.materialHandles+i,sizeof(material)) || !material || !material->techniqueSet)continue;
+				const auto& set=*material->techniqueSet;
+				out+=std::format("  {} techset={} depth={} color={} state={:#x} region={}\n",material->name ? material->name : "?",set.name ? set.name : "?",
+					set.techniques[game::TECHNIQUE_BUILD_SHADOWMAP_DEPTH]!=nullptr,set.techniques[game::TECHNIQUE_BUILD_SHADOWMAP_COLOR]!=nullptr,
+					unsigned(material->stateFlags),unsigned(material->cameraRegion));
+			}
+			for(unsigned i=0;!depth && model.compositeModels && i<model.numCompositeModels && i<32;++i)
+			{
+				const game::XModel* part{};
+				if(utils::native_memory::read_bytes(&part,model.compositeModels+i,sizeof(part)))describe_materials(out,role,part,1);
+			}
 		}
 
 		bool requested(head_pose_bridge::spatial_frame& spatial)
@@ -446,10 +476,7 @@ namespace vr::gameplay::hands::empty_native
 			const bool solved=matrices && solved_matrices.load()==matrices && solved_epoch.load()==read<std::uint32_t>(0xb0);
 			utils::hook::invoke<void>(unlock_object,&object);
 			if (!solved) { visible=false; reason="empty-hand IK not accepted"; ++rejected; return; }
-			const auto entity=left_scene_entity();
-			utils::hook::invoke<void>(submit_viewmodel,&object,&pose,entity,0x1000800,
-				spatial.head_position.data(),0.f,0,0);
-			link_lamps(entity,spatial.head_position);
+			submit_held(object,pose,vr::hand::left,spatial.head_position);
 			visible=true; ++submitted; reason="native empty hands submitted";
 		}
 
@@ -463,6 +490,13 @@ namespace vr::gameplay::hands::empty_native
 	{
 		if (!installed || !game::CL_IsCgameInitialized()) return {};
 		return std::string(selected_character());
+	}
+	std::string shadow_report()
+	{
+		std::string out;
+		describe_materials(out,"hands",prepared_hands.load());
+		for(const auto& v:weapon_objects)if(v.created && v.weapon.load())describe_materials(out,"weapon",v.gun);
+		return out;
 	}
 	bool owns(const void* value) noexcept { return value && published_object.load()==value; }
 	std::uint64_t resource_generation() noexcept { return builds.load(); }

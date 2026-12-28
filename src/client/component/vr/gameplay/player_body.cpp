@@ -290,7 +290,7 @@ namespace vr::gameplay::player_body
 					const std::lock_guard lock(mutex);
 					report += skeletons;
 				}
-				report += lamp_shadow::native_references();
+				report += hands::empty_native::shadow_report() + lamp_shadow::native_code();
 				scheduler::once([report] { utils::io::write_file_atomic("minidumps/overlord-body.txt", report); }, scheduler::pipeline::async);
 			});
 		}

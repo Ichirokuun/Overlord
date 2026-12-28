@@ -64,13 +64,18 @@ same constant. If the initializer does not match, nothing is patched and
 Sun shadows accept any scene object. A lamp's shadow map draws only objects linked to
 it in `GfxWorld::primaryLightEntityShadowVis`, one bit per object and lamp. The game
 links its own entities there; `lamp_shadow` does the same for the body, hands and held
-weapons, for lamps in range. Lamps always skip object 3999 ("none"), so empty and
-left-held hands use 4012 while hand shadows are on.
+weapons, for lamps in range. The table's order is inferred from older games on this engine
+and its size from public H2 asset tools; the body's lamp shadow in the game confirms it.
 
-The table's order is inferred from older games on this engine and its size from public
-H2 asset tools; neither was read from H2's code. `vr_body_status` reports the reached
-lamps and how the game's own entries fit that order, and saves the native
-instructions which use the table to `minidumps/overlord-body.txt`.
+Links alone did not give the hands and held weapons a lamp shadow. While hand shadows
+are on, they are therefore submitted like the body and stowed weapons: through
+`R_AddDObjToScene` as world objects 4012 (left or both empty) and 4013 (right), without
+the first-person flags. The exact native check which stopped them is not identified.
+`vr_handShadowRoute` compares routes without a restart and is not saved: `1` world
+object (default), `2` first-person submission with world flags, `0` the native route.
+
+`vr_body_status` reports the route and reached lamps. It saves the shadow materials of
+the hands and weapons and the native scene/shadow code to `minidumps/overlord-body.txt`.
 
 ## Limits
 
@@ -88,8 +93,8 @@ instructions which use the table to `minidumps/overlord-body.txt`.
 planting at four speeds and three directions, turning, teleport, jumping, invalid
 input, model choice and mask lookup.
 
-Seen in the game: the body, including one from a character mod. Lamp shadows have
-**not** been run in the game.
+Seen in the game: the body, including one from a character mod, and its lamp shadow.
+The world-object route for hands and weapons has **not** been run in the game.
 Check in the headset: which levels find a model; torso position when looking down,
 including chest equipment; walking, strafing, sprinting, stairs, crouch and prone;
 shadows from sun and lamps with no flicker on hands or weapons; vehicles, ladders,

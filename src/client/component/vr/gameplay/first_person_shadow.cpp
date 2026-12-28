@@ -25,6 +25,7 @@ namespace vr::gameplay::first_person_shadow
 		constexpr std::size_t window = 12;
 
 		game::dvar_t* enabled{};
+		game::dvar_t* route{};
 		std::atomic_bool alive{true}, casting{};
 		std::array<std::atomic<std::uintptr_t>, sites.size()> operands{};
 
@@ -49,11 +50,11 @@ namespace vr::gameplay::first_person_shadow
 		}
 	}
 
-	bool active() noexcept { return casting.load(std::memory_order_relaxed); }
+	int hand_route() noexcept { return casting.load(std::memory_order_relaxed) && route ? route->current.integer : 0; }
 
 	std::string status()
 	{
-		std::string out = std::format("first_person_shadow enabled={} casting={} mask_sites=", enabled && enabled->current.enabled, casting.load());
+		std::string out = std::format("first_person_shadow enabled={} casting={} hand_route={} mask_sites=", enabled && enabled->current.enabled, casting.load(), hand_route());
 		for (const auto& operand : operands) out += operand.load() ? '1' : '0';
 		return out + '\n';
 	}
@@ -64,6 +65,8 @@ namespace vr::gameplay::first_person_shadow
 		{
 			enabled = dvars::register_bool(settings::first_person_shadows.name, settings::first_person_shadows.default_value,
 				game::DVAR_FLAG_SAVED, "Let the hands and held weapons cast shadows in VR");
+			route = dvars::register_int("vr_handShadowRoute", 1, 0, 2, game::DVAR_FLAG_NONE,
+				"Diagnostic: how hands and held weapons are drawn while they cast shadows. 1 world object, 2 mixed, 0 first person");
 			for (std::size_t i = 0; i < sites.size(); ++i)
 			{
 				std::array<std::uint8_t, window> code{};

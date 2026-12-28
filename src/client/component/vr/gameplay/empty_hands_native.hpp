@@ -10,6 +10,7 @@ namespace vr::gameplay::hands::empty_native
 	// weapon animation tree is manufactured for empty-hand presentation.
 	// Name of the current character's native hand model; empty outside a level.
 	std::string character_name();
+	std::string shadow_report();
 	bool owns(const void* object) noexcept;
 	std::uint64_t resource_generation() noexcept;
 	void accept(const void* object, const void* matrices, std::uint32_t epoch) noexcept;

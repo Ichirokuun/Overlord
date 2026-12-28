@@ -16,7 +16,7 @@ namespace vr::gameplay::lamp_shadow
 	namespace
 	{
 		static_assert(hands_object == scene_models::skeletal_model::scene_begin + scene_models::skeletal_model::capacity &&
-			hands_object < scene_objects);
+			hands_object + 1 < scene_objects);
 		static_assert(offsetof(game::GfxWorld, primaryLightEntityShadowVis) == 0x720);
 		static_assert(offsetof(game::ComPrimaryLight, radius) == 92);
 		using namespace std::chrono_literals;
@@ -116,25 +116,21 @@ namespace vr::gameplay::lamp_shadow
 		return out + '\n';
 	}
 
-	std::string native_references()
+	std::string native_code()
 	{
+		// Object visibility, shadow views, scene insertion and lamp shadow lists.
+		constexpr std::array<std::pair<std::uintptr_t, std::uintptr_t>, 4> regions{{
+			{0x140722F00, 0x140724C00}, {0x140727800, 0x140728400}, {0x140775C40, 0x140777300}, {0x140784C00, 0x140786400}}};
 		std::string out;
-		constexpr std::uintptr_t begin = 0x140700000, end = 0x1407C0000; // Renderer code.
-		constexpr std::array<std::uint8_t, 4> field{0x20, 0x07, 0, 0};
-		constexpr std::size_t before = 96, after = 160;
-		std::vector<std::uint8_t> code(end - begin);
-		for (std::size_t at = 0; at < code.size(); at += 0x1000)
-			(void)utils::native_memory::read_bytes(code.data() + at, reinterpret_cast<const void*>(begin + at), 0x1000);
-		unsigned found{};
-		for (std::size_t i = before; i + after < code.size() && found < 16; ++i)
-		{
-			// disp32 operand: ModRM mod=10 directly before it.
-			if (!std::equal(field.begin(), field.end(), code.begin() + static_cast<std::ptrdiff_t>(i)) || (code[i - 1] >> 6) != 2) continue;
-			out += std::format("lamp_table_use {:#x} from {:#x}: ", begin + i, begin + i - before);
-			for (std::size_t n = i - before; n < i + after; ++n) out += std::format("{:02x}", code[n]);
-			out += '\n';
-			++found;
-		}
+		for (const auto& [begin, end] : regions)
+			for (auto at = begin; at < end; at += 64)
+			{
+				std::array<std::uint8_t, 64> code{};
+				if (!utils::native_memory::read_bytes(code.data(), reinterpret_cast<const void*>(at), code.size())) continue;
+				out += std::format("code {:x} ", at);
+				for (const auto byte : code) out += std::format("{:02x}", byte);
+				out += '\n';
+			}
 		return out;
 	}
 
