@@ -55,6 +55,7 @@
 #include "../hand_interaction/runtime.hpp"
 #include "../equipment_runtime.hpp"
 #include "attachment_pose.hpp"
+#include "solved_arms_bridge.hpp"
 #include "../viewmodel_visibility.hpp"
 #include "../secondary_motion.hpp"
 #include <mutex>
@@ -992,6 +993,15 @@ namespace vr::gameplay::hands
 				                                                  input.sampled_at,
 				                                                  tracked);
 				twist_committed = true;
+				const anchor origin{spatial.world_origin, from_axis(spatial.world_yaw_axis)};
+				for (unsigned h = 0; h < 2; ++h)
+					if (visible & (1u << h))
+						solved_arms_bridge::publish(spatial.generation,
+						                            origin,
+						                            h,
+						                            add(solved[layout.arms[h].shoulder].position, view_offset),
+						                            add(solved[layout.arms[h].elbow].position, view_offset),
+						                            controller_input::clock::now());
 			};
 			for (int hand = 0; hand < 2; ++hand)
 			{

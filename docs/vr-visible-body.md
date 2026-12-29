@@ -42,8 +42,11 @@ rejected models, to `minidumps/overlord-body.txt`. `vr_bodyModel` forces a loade
   stances and physical ducking use the same path.
 - Feet stay planted in the world. They step at speed-dependent stride and cadence,
   or when leaning or turning moves the body away from them. Legs use two-bone IK.
-- The tracked hands draw the arms, so the body's own arms are folded inside its
-  chest. This avoids replacement geometry and covers every level of detail.
+- The tracked hands draw the arms. The body's upper arm lies along the drawn one, so
+  there is no gap at the shoulder. Its forearm turns back inside the upper arm and its
+  hand goes into the chest. This avoids replacement geometry and covers every level of
+  detail. If no arm is drawn, the body's whole arm is folded inside the chest.
+  `vr_body_status` shows the joined arms as `arms=` (1 left, 2 right, 3 both).
 
 The result goes through `scene_models::skeletal_model` as an ordinary world object.
 

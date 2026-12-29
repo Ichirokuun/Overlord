@@ -1,4 +1,5 @@
 #pragma once
+#include "component/vr/gameplay/hands/solved_arms_bridge.hpp"
 #include "component/vr/gameplay/lamp_shadow_table.hpp"
 #include "component/vr/gameplay/player_body_pose.hpp"
 #include "component/vr/gameplay/player_body_policy.hpp"
@@ -160,6 +161,75 @@ namespace player_body_tests
 			// A taller one has to bend its knees to fit under the same eyes.
 			check(middle(2, 3)[2] > std::min(37 * size * .95f, 33.f) && shoulders < 55 && std::abs(shoulders - pose[10].position[2]) < 8,
 				"other body sizes stay upright below the head");
+		}
+
+		// The body's sleeves meet the arms which the tracked hands draw.
+		for (const float yaw : {0.f, 2.4f}) for (const float height : {60.f, 40.f, 11.f})
+			for (const vec reach : {vec{0, 0, -11}, vec{9, 3, -6}, vec{3, 2, 10}, vec{0, 0, 11}, vec{-8, 5, -3}, vec{0, -10, 0}})
+		{
+			input in; in.eye = {500, 900, 100 + height}; in.floor = 100; in.yaw = yaw; in.dt = frame; in.units_per_meter = units;
+			animator plain, joined;
+			std::array<anchor, 255> before{};
+			check(plain.update(r, in, before), "a body without drawn arms has a pose");
+			for (unsigned side = 0; side < 2; ++side)
+			{
+				const vec out{reach[0], side ? -reach[1] : reach[1], reach[2]};
+				const auto shoulder = add(in.eye, rotate(yaw_rotation(yaw), {-3, side ? -7.f : 7.f, -8}));
+				in.arms[side] = {true, shoulder, add(shoulder, rotate(yaw_rotation(yaw), out))};
+			}
+			check(joined.update(r, in, pose) && lengths_kept(), "a body with drawn arms has a pose");
+			bool met = true, hidden = true, rest = true;
+			for (unsigned side = 0; side < 2; ++side)
+			{
+				const auto& arm = r.arms[side];
+				const auto& drawn = in.arms[side];
+				met &= apart(pose[arm.root].position, drawn.shoulder) < .05f && apart(pose[arm.middle].position, drawn.elbow) < .05f;
+				const auto way = [&](int bone, int next) { return unit(rotate(multiply(pose[bone].rotation, conjugate(r.bind[bone].rotation)), sub(r.bind[next].position, r.bind[bone].position))); };
+				const auto upper = unit(sub(drawn.elbow, drawn.shoulder));
+				met &= dot(way(arm.root, arm.middle), upper) > .999f;
+				hidden &= dot(way(arm.middle, arm.end), upper) < -.999f;
+				hidden &= apart(pose[arm.end].position, before[arm.end].position) < .01f && apart(pose[side ? 25 : 24].position, before[side ? 25 : 24].position) < .01f;
+			}
+			for (int i = 0; i < r.count; ++i)
+				if (!r.below(i, r.arms[0].root) && !r.below(i, r.arms[1].root)) rest &= apart(pose[i].position, before[i].position) < .001f;
+			check(met, "the body's upper arms lie along the drawn arms");
+			check(hidden, "the body's forearms and hands stay hidden");
+			check(rest, "drawn arms do not move the rest of the body");
+
+			// One arm drawn, one far away or unusable.
+			const auto far_away = add(in.arms[0].shoulder, {0, 0, 40});
+			in.arms[0] = {true, far_away, add(far_away, {0, 0, 11})};
+			in.arms[1].elbow = in.arms[1].shoulder;
+			animator odd;
+			check(odd.update(r, in, pose), "unusual drawn arms keep the pose");
+			const auto torso = compose(pose[r.chest], compose(inverse(r.bind[r.chest]), {r.bind[r.arms[0].root].position})).position;
+			check(apart(pose[r.arms[0].root].position, torso) < .26f * units &&
+				apart(pose[r.arms[0].middle].position, pose[r.arms[0].root].position) < 17.5f, "a distant arm does not stretch the body");
+			bool folded = true;
+			for (const int bone : {17, 20, 22, 25}) folded &= apart(pose[bone].position, before[bone].position) < .001f;
+			in.arms[1] = {true, {0, std::numeric_limits<float>::quiet_NaN(), 0}, {}};
+			folded &= odd.update(r, in, pose) && apart(pose[17].position, before[17].position) < .5f;
+			check(folded, "an unusable drawn arm is folded away");
+		}
+		{
+			namespace bridge = vr::gameplay::hands::solved_arms_bridge;
+			const auto start = bridge::clock::now();
+			const anchor origin{{100, 50, 0}, yaw_rotation(.3f)}, moved{{140, 20, 8}, yaw_rotation(1.8f)};
+			const vec shoulder{105, 52, 50}, elbow{109, 57, 41};
+			bridge::publish(7, origin, 0, shoulder, elbow, start);
+			auto arms = bridge::latest(7, origin, start);
+			check(arms[0].valid && !arms[1].valid && apart(arms[0].shoulder, shoulder) < .01f && apart(arms[0].elbow, elbow) < .01f,
+				"a drawn arm reaches the body");
+			bridge::publish(7, origin, 1, elbow, shoulder, start + std::chrono::milliseconds(20));
+			arms = bridge::latest(7, moved, start + std::chrono::milliseconds(20));
+			const auto carried = compose(moved, inverse(origin));
+			check(arms[0].valid && arms[1].valid && apart(arms[0].elbow, transform_point(carried, elbow)) < .01f &&
+				apart(arms[1].elbow, transform_point(carried, shoulder)) < .01f, "drawn arms move with locomotion and turning");
+			bridge::publish(7, origin, 0, {std::numeric_limits<float>::infinity(), 0, 0}, elbow, start + std::chrono::milliseconds(30));
+			bridge::publish(7, origin, 2, shoulder, elbow, start);
+			arms = bridge::latest(7, origin, start + std::chrono::milliseconds(160));
+			check(!arms[0].valid && arms[1].valid && !bridge::latest(8, origin, start)[0].valid && !bridge::latest(7, origin, start - std::chrono::milliseconds(1))[0].valid,
+				"old, recentred and invalid arms are not used");
 		}
 
 		// Physical ducking must not jump between postures.

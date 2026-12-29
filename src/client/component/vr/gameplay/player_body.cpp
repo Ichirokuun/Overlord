@@ -4,6 +4,7 @@
 #include "player_body_policy.hpp"
 #include "lamp_shadow.hpp"
 #include "empty_hands_native.hpp"
+#include "hands/solved_arms_bridge.hpp"
 #include "native_scripted_control.hpp"
 #include "notebook_runtime.hpp"
 #include "roomscale_movement.hpp"
@@ -34,6 +35,7 @@ namespace vr::gameplay::player_body
 		std::atomic_bool alive{true};
 		std::atomic<const char*> state{"no level loaded"};
 		std::atomic_uint64_t submitted{}, rejected{};
+		std::atomic_uint joined_arms{}; // Bit 0 left, bit 1 right.
 
 		// Shared by the asset owner, the scene submission and status output.
 		std::mutex mutex;
@@ -225,6 +227,13 @@ namespace vr::gameplay::player_body
 			in.grounded = roomscale_movement::grounded();
 			in.units_per_meter = view.units_per_meter;
 			in.back_meters = back_offset ? back_offset->current.value : in.back_meters;
+			const auto arms = hands::solved_arms_bridge::latest(view.generation, {view.world_origin, from_axis(view.world_yaw_axis)}, now);
+			joined_arms = 0;
+			for (unsigned side = 0; side < 2; ++side)
+			{
+				in.arms[side] = {arms[side].valid, arms[side].shoulder, arms[side].elbow};
+				if (joins(in.arms[side], in.units_per_meter)) joined_arms |= 1u << side;
+			}
 			in.dt = std::chrono::duration<float>(now - last_frame).count();
 			last_frame = now;
 			std::array<anchor, 255> pose{};
@@ -255,9 +264,9 @@ namespace vr::gameplay::player_body
 	{
 		const auto hands_name = hands::empty_native::character_name();
 		const std::lock_guard lock(mutex);
-		auto out = std::format("player_body enabled={} state={} model={} bones={} hands={} submitted={} rejected={}\nplayer_body_rejections {}\n",
+		auto out = std::format("player_body enabled={} state={} model={} bones={} hands={} arms={} submitted={} rejected={}\nplayer_body_rejections {}\n",
 			enabled && enabled->current.enabled, state.load(), model_name.empty() ? "none" : model_name, skeleton.count,
-			hands_name.empty() ? "none" : hands_name, submitted.load(), rejected.load(), rejections.empty() ? "none" : rejections);
+			hands_name.empty() ? "none" : hands_name, joined_arms.load(), submitted.load(), rejected.load(), rejections.empty() ? "none" : rejections);
 		out += "player_body_candidates";
 		for (const auto& name : loaded) out += ' ' + name;
 		return out + '\n';

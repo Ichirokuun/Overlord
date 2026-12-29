@@ -156,6 +156,13 @@ namespace vr::gameplay::player_body
 		return out;
 	}
 
+	// The upper arm which the tracked hand draws, in world units.
+	struct drawn_arm { bool valid{}; vec shoulder{}, elbow{}; };
+	inline bool joins(const drawn_arm& arm, float units_per_meter) noexcept
+	{
+		return arm.valid && finite(arm.shoulder) && finite(arm.elbow) &&
+			length(sub(arm.elbow, arm.shoulder)) > .08f * units_per_meter;
+	}
 	struct input
 	{
 		vec eye{};          // Estimated body anchor at neutral eye height, world units.
@@ -165,6 +172,7 @@ namespace vr::gameplay::player_body
 		float units_per_meter{39.37f};
 		float back_meters{.12f};
 		float dt{};
+		std::array<drawn_arm, 2> arms{}; // left, right
 	};
 	struct placed_foot { vec position{}; float yaw{}, lift{}, pitch{}; }; // position is on the floor
 
@@ -339,9 +347,11 @@ namespace vr::gameplay::player_body
 		}
 	}
 
-	// World-space bones. The tracked hands draw their own arms, so the body's arms
-	// are folded inside the chest instead of cutting a hole at the shoulder. This
-	// works for every level of detail without replacing any geometry.
+	// World-space bones. The tracked hands draw their own arms. The body's upper arm
+	// follows that arm, so the shoulder has no gap. Its forearm turns back inside the
+	// upper arm and its hand goes into the chest, so nobody sees two pairs of hands.
+	// This works for every level of detail without replacing any geometry. Without a
+	// drawn arm to meet, the whole arm is folded inside the chest.
 	inline bool solve(const rig& r, const input& in, const stance& body, const std::array<placed_foot, 2>& feet,
 		std::span<anchor> output) noexcept
 	{
@@ -420,8 +430,30 @@ namespace vr::gameplay::player_body
 			const auto at = [&](int bone) { return r.bind[bone].position; };
 			const float y = (side ? -.5f : .5f) * r.shoulder_half_width;
 			const vec inside{r.shoulders[0], y, r.shoulders[2] - 2};
-			fold(arm.root, sub(at(arm.middle), at(arm.root)), inside);
 			const auto forearm = sub(at(arm.end), at(arm.middle));
+			if (joins(in.arms[side], in.units_per_meter))
+			{
+				const auto joint = pose[arm.root].position;
+				const auto elbow = transform_point(local, in.arms[side].elbow);
+				// The hands estimate the shoulders from the head alone. Follow them, but
+				// never pull the sleeve far out of the torso.
+				auto gap = sub(transform_point(local, in.arms[side].shoulder), joint);
+				if (const float most = .25f * in.units_per_meter; length(gap) > most) gap = scale(unit(gap), most);
+				const auto shoulder = add(joint, gap), reach = sub(elbow, shoulder);
+				const float bone = length(sub(at(arm.middle), at(arm.root)));
+				if (length(reach) > 1)
+				{
+					const auto upper = unit(reach);
+					const auto swing = from_to(sub(pose[arm.middle].position, joint), upper);
+					detail::carry(r, arm.root, {shoulder, normalize(multiply(swing, pose[arm.root].rotation))}, pose);
+					const auto now = sub(pose[arm.end].position, pose[arm.middle].position);
+					detail::carry(r, arm.middle, {add(shoulder, scale(upper, std::clamp(length(reach), bone * .6f, bone * 1.5f))),
+						normalize(multiply(from_to(now, scale(upper, -1)), pose[arm.middle].rotation))}, pose);
+					fold(arm.end, forearm, inside);
+					continue;
+				}
+			}
+			fold(arm.root, sub(at(arm.middle), at(arm.root)), inside);
 			fold(arm.middle, forearm, inside);
 			fold(arm.end, forearm, inside);
 		}
