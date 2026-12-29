@@ -42,11 +42,18 @@ rejected models, to `minidumps/overlord-body.txt`. `vr_bodyModel` forces a loade
   stances and physical ducking use the same path.
 - Feet stay planted in the world. They step at speed-dependent stride and cadence,
   or when leaning or turning moves the body away from them. Legs use two-bone IK.
-- The tracked hands draw the arms. The body's upper arm lies along the drawn one, so
-  there is no gap at the shoulder. Its forearm turns back inside the upper arm and its
-  hand goes into the chest. This avoids replacement geometry and covers every level of
-  detail. If no arm is drawn, the body's whole arm is folded inside the chest.
+- The tracked hands draw the arms, sleeves included. The body's upper arm lies along
+  the drawn one, so there is no gap at the shoulder, and ends in a cuff just inside
+  the drawn sleeve, so two sleeves never show through each other. The rest of the arm
+  is not drawn. If no arm is drawn, the body's whole arm is folded inside the chest.
   `vr_body_status` shows the joined arms as `arms=` (1 left, 2 right, 3 both).
+
+`sleeve_trim.hpp` measures where the hand model's sleeve goes all the way round and
+ends the body's there. `prepare_trimmed_body` creates reduced triangle lists for every
+level of detail and moves the corners at the cut onto the cuff; the game's own data is
+not changed. `player_body_sleeves` in `vr_body_status` reports the result. Gloves which
+cannot be trimmed are still folded into the chest (`complete=false`). If a sleeve cannot
+be trimmed, the upper arm is drawn back into the torso instead (`drawn_back=true`).
 
 The result goes through `scene_models::skeletal_model` as an ordinary world object.
 
@@ -90,6 +97,19 @@ the hands and weapons and the native scene/shadow code to `minidumps/overlord-bo
 - Feet use the capsule floor, not the ground under each foot, so they can float or
   sink on stairs and slopes.
 - Legs have no collision and can enter walls when standing close to them.
+
+## Sun shadows and the second eye
+
+The second eye reuses the first eye's sun shadow map instead of drawing it again
+(`engine_stereo_sun_shadow`). The body, hands and held weapons are ordinary entries
+in the caster lists, so they are already in the shared map. Before reusing it, the
+renderer compares both eyes' caster lists, light views and targets, and checks that
+nothing else wrote to the map; any difference draws the second eye's shadow natively.
+A caster that exists for one eye only therefore costs time, not a missing shadow.
+
+`vr_body_status` reports `sun_shadow_reuse`: `reused` counts second-eye passes saved,
+`lists_differ` those refused because the eyes had different casters. If a shadow
+looks different in each eye, `vr_sunShadowReuse 0` turns the reuse off for the session.
 
 ## Validation
 

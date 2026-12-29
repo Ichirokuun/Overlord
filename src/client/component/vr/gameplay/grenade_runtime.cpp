@@ -392,6 +392,15 @@ namespace vr::gameplay::grenades
 	}
 	bool occupies_slot(unsigned slot)noexcept
 	{const std::lock_guard lock(mutex);return slot<2 && published.items[slot].value.held();}
+	bool chest_slot_ready(unsigned slot)noexcept
+	{
+		if(slot>=chest_count || !running() || !sequences::chest_equipment_visible())return false;
+		snapshot pub;{const std::lock_guard lock(mutex);pub=published;}
+		if(!pub.hands_ready)return false;
+		const auto tokens=selected();const auto& state=items[slot].value;native::descriptor desc;
+		if(state.held() || !native::describe(tokens[slot],desc) || !pub.assets[unsigned(desc.type)] || !native::available(tokens[slot]))return false;
+		return !std::any_of(items.begin(),items.end(),[&](const held& other){return other.value.held() && other.value.type==desc.type;});
+	}
 	void report_interactions()noexcept
 	{
 		for(unsigned i=0;i<held_count;++i)
@@ -543,12 +552,13 @@ namespace vr::gameplay::grenades
 			}
 			else
 			{
-				item.motion.reset();
+				if(s.reference!=f.input.reference_generation)
+					item.motion.reset();
 				item.mouth.reset();
 				item.trigger.reset();
 				s.mouth_puller = false;
 				item.pull_delta = {};
-			} // Missing/inferred geometry cannot retain an old impulse or bite.
+			} // Generation change invalidates prior motion samples; brief overhead occlusion decays via 180ms staleness.
 			if(s.stage==phase::safe && (i>=chest_count || tokens[i]!=s.weapon || !native::available(s.weapon))){s.stow();continue;}
 			const auto grip=hi::input(s.holder,hi::button::grip);
 			if(grip.release || (f.input.squeeze[h].active && !f.input.squeeze[h].down))

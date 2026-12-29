@@ -59,9 +59,9 @@ namespace grenade_tests
 		const auto boosted_ball=throw_velocity({0,120,160},40,kind::football,2.5f,1.5f);
 		check(vr::gameplay::hands::length(vr::gameplay::hands::sub(boosted,{0,300,400}))<.001f && vr::gameplay::hands::length(vr::gameplay::hands::sub(boosted_ball,{0,450,600}))<.001f,
 			"general throw gain and football multiplier compose without changing aim");
-		check(std::abs(vr::gameplay::hands::length(throw_velocity({2000,0,0},40,kind::pomegranate,2.5f,1.5f))-1500)<.001f &&
-			std::abs(vr::gameplay::hands::length(throw_velocity({2000,0,0},40,kind::football,2.5f,1.5f))-2250)<.001f,
-			"raw speed ceiling scales with the configured gains instead of clipping back to 15 m/s");
+		check(std::abs(vr::gameplay::hands::length(throw_velocity({2000,0,0},40,kind::pomegranate,2.5f,1.5f))-1800)<.001f &&
+			std::abs(vr::gameplay::hands::length(throw_velocity({2000,0,0},40,kind::football,2.5f,1.5f))-2700)<.001f,
+			"raw speed ceiling scales with the configured gains instead of clipping back to 18 m/s");
 		check(throw_velocity({},40,kind::football,2.5f,1.5f)==vr::gameplay::hands::vec{} &&
 			throw_velocity({NAN,0,0},40,kind::frag,2.5f,1.5f)==vr::gameplay::hands::vec{},"zero and invalid motion cannot acquire a synthetic throw impulse");
 		const auto scale=stowed_scale(kind::football,{5.56f,5.58f,5.58f},39.3701f);

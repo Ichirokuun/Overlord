@@ -71,13 +71,13 @@ BEGIN
     BEGIN
         BLOCK "040904b0"
         BEGIN
-            VALUE "CompanyName", "Aeka0 / Overlord contributors"
+            VALUE "CompanyName", "Overlord contributors (Aeka0, TechnoidVR and others)"
             VALUE "FileDescription", "Overlord"
             VALUE "FileVersion", VERSION_FILE
             VALUE "InternalName", "overlord"
             VALUE "LegalCopyright", "Copyright (C) 2026 Aeka0 and Overlord contributors; original H2-Mod authors."
             VALUE "Licence", "GPLv3"
-            VALUE "Info", "https://github.com/Aeka0/Overlord"
+            VALUE "Info", "https://github.com/Ichirokuun/Overlord"
 #ifdef _DEBUG
             VALUE "OriginalFilename", "overlord-debug.exe"
 #else

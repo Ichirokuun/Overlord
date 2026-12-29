@@ -3,6 +3,7 @@
 #include "engine_stereo_bridge.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <mutex>
 
@@ -39,10 +40,13 @@ namespace vr::engine_stereo_bridge
 			float ipd{};
 			std::array<float, 3> left{}, right{};
 			std::array<eye_projection, 2> projections{};
+			std::uint8_t expected_eye_mask{0x3u};
 		} next_family;
 		bool published_taken{};
 		std::uint64_t deferred_families{}, promoted_families{};
+		std::atomic<void(*)(std::uint64_t) noexcept> family_promoted_observer{};
 		std::uint32_t published_eye_mask{};
+		std::uint8_t published_expected_eye_mask{0x3u};
 		std::uint64_t stereo_frames{};
 		std::uint64_t coherent_stereo_pairs{};
 		std::uint64_t incoherent_stereo_pairs{};
@@ -78,6 +82,7 @@ namespace vr::engine_stereo_bridge
 			views_available = false;
 			eye_projections = {};
 			published_eye_mask = 0;
+			published_expected_eye_mask = 0x3u;
 			pending_capture = {};
 			pair_targets = {};
 			pair_target_id = 0;
@@ -142,8 +147,11 @@ namespace vr::engine_stereo_bridge
 	bool publish_view_family(const std::uint64_t frame_id,
 		const std::array<float, 3>& left_position,
 		const std::array<float, 3>& right_position,
-		const std::array<eye_projection, 2>& projections) noexcept
+		const std::array<eye_projection, 2>& projections,
+		const std::uint8_t expected_eye_mask) noexcept
 	{
+		const std::uint8_t sanitized_mask = (expected_eye_mask == 0x1u || expected_eye_mask == 0x2u)
+			? expected_eye_mask : 0x3u;
 		if (frame_id == 0 || !finite_vector(left_position) || !finite_vector(right_position) ||
 			!projections[0].valid() || !projections[1].valid())
 		{
@@ -168,11 +176,11 @@ namespace vr::engine_stereo_bridge
 		}
 		if (views_available && published_frame_id != 0 && !published_taken)
 		{
-			next_family = {true, frame_id, ++view_publications, separation, left_position, right_position, projections};
+			next_family = {true, frame_id, ++view_publications, separation, left_position, right_position, projections, sanitized_mask};
 			++deferred_families;
 			return true;
 		}
-		if (published_eye_mask != 0 && published_eye_mask != 0x3u)
+		if (published_eye_mask != 0 && published_eye_mask != published_expected_eye_mask)
 		{
 			// Keep one predicted family immutable until both H2 scene submissions
 			// have arrived. Advancing here would pair unrelated left/right images.
@@ -185,6 +193,7 @@ namespace vr::engine_stereo_bridge
 		eye_projections = projections;
 		published_frame_id = frame_id;
 		published_eye_mask = 0;
+		published_expected_eye_mask = sanitized_mask;
 		views_available = true;
 		published_publication = ++view_publications;
 		published_taken = false;
@@ -218,6 +227,7 @@ namespace vr::engine_stereo_bridge
 			published_frame_id = next_family.frame_id;
 			published_publication = next_family.publication;
 			published_eye_mask = 0;
+			published_expected_eye_mask = next_family.expected_eye_mask;
 			views_available = true;
 			published_taken = false;
 			next_family = {};
@@ -235,27 +245,67 @@ namespace vr::engine_stereo_bridge
 
 	void invalidate_views_for(const std::uint64_t frame_id) noexcept
 	{
-		const std::lock_guard lock(state_mutex);
-		if (next_family.valid && next_family.frame_id == frame_id)
-			next_family = {};
-		if (published_frame_id == frame_id)
+		std::uint64_t promoted_id{};
 		{
-			invalidate_views_locked();
-			published_taken = false;
-			promote_next_locked();
+			const std::lock_guard lock(state_mutex);
+			if (next_family.valid && next_family.frame_id == frame_id)
+				next_family = {};
+			if (published_frame_id == frame_id)
+			{
+				invalidate_views_locked();
+				published_taken = false;
+				promote_next_locked();
+				if (views_available && published_frame_id != 0)
+					promoted_id = published_frame_id;
+			}
+		}
+		if (promoted_id != 0)
+		{
+			if (auto* const observer = family_promoted_observer.load(std::memory_order_acquire))
+				observer(promoted_id);
 		}
 	}
 
 	bool take_view_family_for_frontend(std::array<render_config, 2>& output) noexcept
 	{
+		std::uint64_t notify_id{};
+		bool ok = false;
+		{
+			const std::lock_guard lock(state_mutex);
+			// Never advance while the backend is between the two eyes of the current one.
+			if (published_taken && next_family.valid &&
+				(published_eye_mask == 0 || published_eye_mask == published_expected_eye_mask))
+			{
+				promote_next_locked();
+				if (views_available && published_frame_id != 0)
+					notify_id = published_frame_id;
+			}
+			if (published_taken && !next_family.valid && published_eye_mask == published_expected_eye_mask)
+				return false;
+			if (!snapshot_render_configs_locked(output)) return false;
+			published_taken = true;
+			// Once the current family is taken, any queued family becomes the active pose for the next frontend.
+			if (next_family.valid)
+				notify_id = next_family.frame_id;
+			ok = true;
+		}
+		if (ok && notify_id != 0)
+		{
+			if (auto* const observer = family_promoted_observer.load(std::memory_order_acquire))
+				observer(notify_id);
+		}
+		return ok;
+	}
+
+	std::uint64_t current_published_frame_id() noexcept
+	{
 		const std::lock_guard lock(state_mutex);
-		// Never advance while the backend is between the two eyes of the current one.
-		if (published_taken && next_family.valid &&
-			(published_eye_mask == 0 || published_eye_mask == 0x3u))
-			promote_next_locked();
-		if (!snapshot_render_configs_locked(output)) return false;
-		published_taken = true;
-		return true;
+		return views_available ? published_frame_id : 0;
+	}
+
+	void set_family_promoted_observer(void(*observer)(std::uint64_t frame_id) noexcept) noexcept
+	{
+		family_promoted_observer.store(observer, std::memory_order_release);
 	}
 
 	std::array<std::uint64_t, 2> family_queue_counters() noexcept
@@ -282,6 +332,7 @@ namespace vr::engine_stereo_bridge
 		published_taken = false;
 		published_frame_id = 0;
 		published_eye_mask = 0;
+		published_expected_eye_mask = 0x3u;
 		stereo_frames = 0;
 		coherent_stereo_pairs = 0;
 		incoherent_stereo_pairs = 0;
@@ -324,6 +375,7 @@ namespace vr::engine_stereo_bridge
 		output.left_position = left_eye_position;
 		output.right_position = right_eye_position;
 		output.eyes = eye_projections;
+		output.expected_eye_mask = published_expected_eye_mask;
 		return true;
 	}
 
@@ -344,6 +396,7 @@ namespace vr::engine_stereo_bridge
 		output.publication = published_publication;
 		output.output_eye = requested_eye;
 		output.view_eye = swap_eyes ? requested_eye ^ 1u : requested_eye;
+		output.expected_eye_mask = published_expected_eye_mask;
 		output.pair_id = published_frame_id;
 		return std::isfinite(output.half_eye_offset_units) &&
 			output.half_eye_offset_units > 0.0f && output.half_eye_offset_units <= 1000.0f;
@@ -375,6 +428,7 @@ namespace vr::engine_stereo_bridge
 					published_frame_id,
 					eye,
 					swap_eyes ? eye ^ 1u : eye,
+					published_expected_eye_mask,
 				};
 			}
 			return true;

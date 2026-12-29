@@ -103,3 +103,86 @@ jobs:
           path: output/packages/**/*.zip
           if-no-files-found: error
           retention-days: 14
+
+  # The other half of the combined setup: the owner's Modern Warfare Remastered fork.
+  mw1:
+    name: Modern Warfare Remastered client
+    runs-on: windows-2022
+    steps:
+      - name: Check out MWR-VR and dependencies
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository_owner }}/MWR-VR
+          ref: mod-loader
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Fetch the NVIDIA DLSS SDK
+        run: python tools/fetch_dlss.py
+
+      - name: Set up MSBuild
+        uses: microsoft/setup-msbuild@v2
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Generate projects
+        run: tools/premake5.exe vs2022
+
+      - name: Build client
+        run: msbuild build/overlord.sln /t:client /m:2 /v:minimal /p:Configuration=RelWithDebInfo /p:Platform=x64 /p:PreferredToolArchitecture=x64 /p:CL_MPCount=4
+
+      - name: Package client
+        shell: bash
+        run: |
+          cp ../ext/dlss/bin/nvngx_dlss.dll build/bin/x64/RelWithDebInfo/
+          python tools/build_installer.py RelWithDebInfo
+
+      - name: Upload client
+        uses: actions/upload-artifact@v4
+        with:
+          name: mwr-vr-RelWithDebInfo-${{ github.sha }}
+          path: build/dist/MWR-VR-Beta-*.zip
+          if-no-files-found: error
+          retention-days: 14
+
+  setup:
+    name: Combined setup
+    needs: [build, mw1]
+    # A failing Debug or Release client does not withhold it; it uses RelWithDebInfo.
+    if: ${{ !cancelled() }}
+    runs-on: windows-2022
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Download the Modern Warfare 2 client
+        uses: actions/download-artifact@v4
+        with:
+          name: overlord-RelWithDebInfo-${{ github.sha }}
+          path: packages/mw2
+
+      - name: Download the Modern Warfare Remastered client
+        uses: actions/download-artifact@v4
+        with:
+          name: mwr-vr-RelWithDebInfo-${{ github.sha }}
+          path: packages/mw1
+
+      - name: Build and test the setup
+        shell: bash
+        run: |
+          set -eo pipefail
+          mw2=$(find packages/mw2 -name '*.zip') && mw1=$(find packages/mw1 -name '*.zip')
+          python tests/vr/test_installer.py
+          python tools/build_installer.py --mw2 "$mw2" --mw1 "$mw1" --revision ${{ github.sha }}
+          python tests/vr/test_installer.py --setup output/setup/Overlord-Setup.exe --mw2 "$mw2" --mw1 "$mw1"
+
+      - name: Upload the setup
+        uses: actions/upload-artifact@v4
+        with:
+          name: Overlord-Setup-${{ github.sha }}
+          path: output/setup/Overlord-Setup.exe
+          if-no-files-found: error
+          retention-days: 14

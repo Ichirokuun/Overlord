@@ -8,6 +8,8 @@
 #include "console.hpp"
 #include "gui/gui.hpp"
 #include "d3d11.hpp"
+#include "dxvk_runtime.hpp"
+#include "vr/dxbc_checksum.hpp"
 #include "d3d11/swap_chain_hook.hpp"
 #include "d3d11/texture_diagnostics.hpp"
 
@@ -72,6 +74,7 @@ namespace d3d11
 		std::atomic_uint64_t dxgi_factory1_create_count{};
 		std::atomic_long last_dxgi_factory1_result{E_PENDING};
 		std::atomic_uint64_t d3d11_create_count{};
+		std::atomic_bool vr_present_paced{};
 		thread_local bool inside_graphics_callback{};
 		thread_local bool inside_device_transition{};
 		thread_local std::uint32_t present_gpu_scope_depth{};
@@ -1746,7 +1749,9 @@ namespace d3d11
 			// but source that interface from a DXGI 1.1 factory so H2's own adapter
 			// and D3D11 device acquire the required sharing lineage.
 			dxgi_factory1_create_count.fetch_add(1, std::memory_order_relaxed);
-			const auto result = CreateDXGIFactory1(riid, pp_factory);
+			// vr_dxvk: the game alone gets DXVK (dxvk_runtime.hpp).
+			const auto* dxvk = dxvk_runtime::active();
+			const auto result = dxvk ? dxvk->create_factory1(riid, pp_factory) : CreateDXGIFactory1(riid, pp_factory);
 			last_dxgi_factory1_result.store(result, std::memory_order_release);
 			return result;
 		}
@@ -1777,7 +1782,8 @@ namespace d3d11
 			}
 #endif
 
-			const auto result = D3D11CreateDevice(p_adapter, driver_type, software, flags, p_feature_levels,
+			const auto* dxvk = dxvk_runtime::active();
+			const auto result = (dxvk ? dxvk->create_device : &D3D11CreateDevice)(p_adapter, driver_type, software, flags, p_feature_levels,
 				feature_levels, sdk_version, pp_device, p_feature_level, pp_immediate_context);
 			if (FAILED(result) || pp_device == nullptr || *pp_device == nullptr ||
 				pp_immediate_context == nullptr || *pp_immediate_context == nullptr)
@@ -1923,8 +1929,18 @@ namespace d3d11
 		utils::hook::detour create_hull_shader_hook;
 		utils::hook::detour create_compute_shader_hook;
 
+		template <typename LoadDef>
+		void ensure_load_def_dxbc_checksum(LoadDef* load_def) noexcept
+		{
+			if (load_def != nullptr && load_def->program != nullptr && load_def->programSize >= 32u)
+			{
+				vr::dxbc_checksum::ensure_valid(load_def->program, load_def->programSize);
+			}
+		}
+
 		void create_pixel_shader_stub(game::GfxPixelShaderLoadDef* load_def, game::MaterialPixelShader* shader)
 		{
+			ensure_load_def_dxbc_checksum(load_def);
 			create_pixel_shader_hook.invoke<void>(load_def, shader);
 			
 			if (shader->prog.ps != nullptr)
@@ -1936,6 +1952,7 @@ namespace d3d11
 
 		void create_vertex_shader_stub(game::GfxVertexShaderLoadDef* load_def, game::MaterialVertexShader* shader)
 		{
+			ensure_load_def_dxbc_checksum(load_def);
 			create_vertex_shader_hook.invoke<void>(load_def, shader);
 
 			if (shader->prog.vs != nullptr)
@@ -1947,6 +1964,7 @@ namespace d3d11
 
 		void create_domain_shader_stub(game::GfxDomainShaderLoadDef* load_def, game::MaterialDomainShader* shader)
 		{
+			ensure_load_def_dxbc_checksum(load_def);
 			create_domain_shader_hook.invoke<void>(load_def, shader);
 
 			if (shader->prog.ds != nullptr)
@@ -1958,6 +1976,7 @@ namespace d3d11
 
 		void create_hull_shader_stub(game::GfxHullShaderLoadDef* load_def, game::MaterialHullShader* shader)
 		{
+			ensure_load_def_dxbc_checksum(load_def);
 			create_hull_shader_hook.invoke<void>(load_def, shader);
 
 			if (shader->prog.hs != nullptr)
@@ -1969,6 +1988,7 @@ namespace d3d11
 
 		void create_compute_shader_stub(game::GfxComputeShaderLoadDef* load_def, game::ComputeShader* shader)
 		{
+			ensure_load_def_dxbc_checksum(load_def);
 			create_compute_shader_hook.invoke<void>(load_def, shader);
 			
 			if (shader->prog.cs != nullptr)
@@ -2633,6 +2653,16 @@ namespace d3d11
 			{
 				current_graphics_status.device_removed_reason = reason;
 			}
+		}
+
+		void set_vr_present_paced(const bool active) noexcept
+		{
+			vr_present_paced.store(active, std::memory_order_release);
+		}
+
+		bool is_vr_present_paced() noexcept
+		{
+			return vr_present_paced.load(std::memory_order_acquire);
 		}
 	}
 

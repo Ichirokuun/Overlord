@@ -311,6 +311,7 @@ namespace vr::engine_stereo_owner_pass
 	{
 		engine_stereo_sun_shadow::range sun_shadow;
 		Microsoft::WRL::ComPtr<ID3D11Texture2D> sun_texture;
+		Microsoft::WRL::ComPtr<ID3D11Texture2D> sun_transparent_texture;
 		bool active{};
 		bool production{};
 		bool failed{};
@@ -328,6 +329,8 @@ namespace vr::engine_stereo_owner_pass
 		failure error{failure::none};
 		std::uint32_t current_view{auxiliary_scene::no_view};
 		std::uint32_t completed_eye_mask{};
+		std::uint8_t expected_eye_mask{0x3u};
+		std::uint32_t primary_eye{0};
 		std::uint32_t owner_thread_id{};
 		std::uintptr_t natural_record{};
 		std::array<backend_state_registration,
@@ -364,21 +367,25 @@ namespace vr::engine_stereo_owner_pass
 		Microsoft::WRL::ComPtr<ID3D11Texture2D> pending_left_native;
 		bool auxiliary_reset{}, auxiliary_complete{}, pending_left{};
 		std::uint32_t pending_left_target{};
+		std::uint32_t pending_left_eye{};
 		std::uint8_t* record(unsigned view) noexcept
 		{
-			if (view==0) return reinterpret_cast<std::uint8_t*>(natural_record);
+			if (view==primary_eye) return reinterpret_cast<std::uint8_t*>(natural_record);
+			if (view==0) return records.left.data();
 			if (view==1) return records.right.data();
 			return view==auxiliary_scene::view_index ? auxiliary_record.data() : nullptr;
 		}
 		const std::uint8_t* record(unsigned view) const noexcept
 		{
-			if (view==0) return reinterpret_cast<const std::uint8_t*>(natural_record);
+			if (view==primary_eye) return reinterpret_cast<const std::uint8_t*>(natural_record);
+			if (view==0) return records.left.data();
 			if (view==1) return records.right.data();
 			return view==auxiliary_scene::view_index ? auxiliary_record.data() : nullptr;
 		}
 		engine_stereo_dynamic_upload::cycle dynamic_upload;
 		void (*dynamic_upload_original)(void*){};
 		engine_stereo_dynamic_arena::index_base_snapshot dynamic_index_restore{};
+		engine_stereo_dynamic_arena::validation_scope dynamic_arena_validation{};
 		std::uint32_t dynamic_index_left_count{};
 		std::uint32_t dynamic_index_right_count{};
 		dynamic_index_trace dynamic_index_calls;

@@ -8,6 +8,8 @@ staged bundle may include compiled base fastfiles when explicitly supplied;
 check `base_data_included` in `release-info.json`. Fastfiles are not compiled by
 the client build.
 
+The [combined setup](combined-installer.md) does steps 1 and 2 for you.
+
 1. Close the game before installing or updating.
 2. Extract the bundle into the game directory, preserving its folder layout.
 3. Run overlord.exe and complete the launcher's first-use setup. A Debug bundle

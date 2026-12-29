@@ -3,8 +3,10 @@
 #include "component/vr/native_render_contract.hpp"
 
 #include "engine_stereo_owner_pass.hpp"
+#include "debug_options.hpp"
 #include "diagnostics/sun_shadow.hpp"
 #include "engine_scene_resolution.hpp"
+#include "render_tuning.hpp"
 #include "diagnostics.hpp"
 #include "region_capture.hpp"
 #include "native_post_aa.hpp"
@@ -426,7 +428,9 @@ namespace vr::engine_stereo_owner_pass
 				diagnostics::record_trace(diagnostics::trace_event::dynamic_upload_return,
 					active.records.pair_id, upload.data);
 			}
-			if (upload.left_calls != 1 || upload.right_calls != 1 ||
+			const std::uint32_t expected_left = (active.expected_eye_mask & 0x1u) ? 1u : 0u;
+			const std::uint32_t expected_right = (active.expected_eye_mask & 0x2u) ? 1u : 0u;
+			if (upload.left_calls != expected_left || upload.right_calls != expected_right ||
 				upload.state != engine_stereo_dynamic_upload::phase::advanced)
 			{
 				upload.fail(engine_stereo_dynamic_upload::failure::missing_boundary);
@@ -477,7 +481,8 @@ namespace vr::engine_stereo_owner_pass
 			if (!active.dynamic_index_scope_active) return true;
 			engine_stereo_dynamic_arena::failure restore_error{};
 			const auto restored = engine_stereo_dynamic_arena::restore(
-				active.dynamic_index_restore, restore_error);
+				active.dynamic_index_restore, restore_error,
+				active.dynamic_arena_validation);
 			if (!restored)
 			{
 				fail_dynamic_index(active, restore_error);
@@ -546,7 +551,8 @@ namespace vr::engine_stereo_owner_pass
 		void retire_transaction_preserving_records(transaction& active) noexcept
 		{
 			engine_stereo_sun_shadow::unwatch();
-			active.sun_shadow = {}; active.sun_texture.Reset();
+			active.sun_shadow = {}; active.sun_texture.Reset(); active.sun_transparent_texture.Reset();
+			active.dynamic_arena_validation.reset();
 			// Backend states may retain +0x3238/+0x3240 until the next native owner
 			// installs a record. Keep the private right-eye bytes alive across that
 			// interval; the next begin() replaces them before its own owner call.
@@ -836,10 +842,10 @@ namespace vr::engine_stereo_owner_pass
 		// fullscreen effects. A newly allocated sun query can add a setup between
 		// eyes, without consuming any of these eight scene-mesh arenas. Only the
 		// exact geometry executor's setup belongs to the paired cursor sequence.
-		if (scope.owned_geometry)
+		if (scope.owned_geometry && (active->expected_eye_mask == 0x3u || active->auxiliary.valid))
 		{
 			engine_stereo_dynamic_arena::failure dynamic_index_error{};
-			if (eye == 0)
+			if (eye == active->primary_eye)
 			{
 				if (active->dynamic_index_left_count >=
 					active->dynamic_index_left.size())
@@ -852,7 +858,7 @@ namespace vr::engine_stereo_owner_pass
 				auto& snapshot = active->dynamic_index_left[
 					active->dynamic_index_left_count];
 				if (!engine_stereo_dynamic_arena::capture_backend(backend_state,
-					snapshot, dynamic_index_error))
+					snapshot, dynamic_index_error, active->dynamic_arena_validation))
 				{
 					fail_dynamic_index(*active, dynamic_index_error);
 					publish_dynamic_index_boundary_counts(*active);
@@ -878,7 +884,8 @@ namespace vr::engine_stereo_owner_pass
 				}
 				engine_stereo_dynamic_arena::index_base_snapshot displaced{};
 				if (!engine_stereo_dynamic_arena::replace_backend(backend_state,
-					active->dynamic_index_left[ordinal], displaced, dynamic_index_error))
+					active->dynamic_index_left[ordinal], displaced, dynamic_index_error,
+					active->dynamic_arena_validation))
 				{
 					// replace_backend restores its immediate displaced state after a
 					// failed write. If cleanup itself failed, retain that exact snapshot
@@ -1079,7 +1086,7 @@ namespace vr::engine_stereo_owner_pass
 		}
 		// The claimed publication was validated by the binding ring. The clone
 		// boundary below also checks its inputs; do not scan the same pair twice.
-		engine_stereo_view::scene_record_pair cloned_records{};
+		output.records = {};
 		// No active eye transaction, private snapshot or MOD GPU lock exists yet.
 		// A frontend view publication is not proof its async surface payload is
 		// complete. Join H2's native CPU producers before the first record copy.
@@ -1090,10 +1097,10 @@ namespace vr::engine_stereo_owner_pass
 		}
 		engine_scene_job_capture::checkpoint(natural_record, claim.frontend, region_capture::phase::clone);
 		region_capture::phase_scope region_clone(region_capture::phase::clone, natural_record, claim.frontend);
-		const auto cloned = engine_stereo_view::clone_scene_records(natural_record, claim.views, cloned_records);
+		const auto cloned = engine_stereo_view::clone_scene_records(natural_record, claim.views, output.records);
 		region_clone.finish(cloned);
 		engine_scene_job_capture::checkpoint(natural_record, claim.frontend, region_capture::phase::clone,
-			cloned_records.pair_id);
+			output.records.pair_id);
 		if (!cloned)
 		{
 			return false;
@@ -1104,14 +1111,14 @@ namespace vr::engine_stereo_owner_pass
 			// OpenVR admits one immutable pose family at a time. A valid but older
 			// frontend publication must run through H2's original owner path without
 			// occupying a native ring slot that the compositor will never consume.
-			if (!native_render_session::active().accepts_pair(cloned_records.pair_id))
+			if (!native_render_session::active().accepts_pair(output.records.pair_id))
 			{
 				return false;
 			}
 			auto expected = false;
 			if (!production_active.compare_exchange_strong(expected, true,
 				std::memory_order_acq_rel, std::memory_order_acquire)) return false;
-			production_pair.store(cloned_records.pair_id, std::memory_order_release);
+			production_pair.store(output.records.pair_id, std::memory_order_release);
 		}
 		else
 		{
@@ -1125,6 +1132,10 @@ namespace vr::engine_stereo_owner_pass
 		engine_stereo_binding::observe_owner_camera(claim, natural_record);
 		output.active = true;
 		output.production = production;
+		output.expected_eye_mask = production ?
+			((claim.views.expected_eye_mask == 0x1u || claim.views.expected_eye_mask == 0x2u) ?
+				claim.views.expected_eye_mask : std::uint8_t{0x3u}) : std::uint8_t{0x3u};
+		output.primary_eye = (output.expected_eye_mask == 0x2u) ? 1u : 0u;
 		output.temporal_history_current_frame_diagnostic = production &&
 			temporal_history_current_frame_diagnostic.load(std::memory_order_acquire);
 		output.material_reuse_left_diagnostic = production &&
@@ -1137,7 +1148,7 @@ namespace vr::engine_stereo_owner_pass
 		if (output.material_reuse_left_diagnostic)
 		{
 			material_reuse_left_pairs.fetch_add(1, std::memory_order_relaxed);
-			material_reuse_left_last_pair.store(cloned_records.pair_id,
+			material_reuse_left_last_pair.store(output.records.pair_id,
 				std::memory_order_release);
 		}
 		output.production_transaction_timing_started_ns = production ?
@@ -1152,7 +1163,6 @@ namespace vr::engine_stereo_owner_pass
 		output.source_primary_origin = claim.views.source_origin();
 		output.claim = claim;
 		claim = {};
-		output.records = std::move(cloned_records);
 		region_capture::snapshot(output.records.pair_id, 0, 0, output.records.left.data());
 		region_capture::snapshot(output.records.pair_id, 1, 0, output.records.right.data());
 		if (production)
@@ -1221,7 +1231,8 @@ namespace vr::engine_stereo_owner_pass
 		}
 		output.dynamic_upload.data = output.claim.frontend;
 		output.dynamic_upload.thread = output.owner_thread_id;
-		output.auxiliary={};output.auxiliary_complete=false;output.pending_left=false;output.thermal_world=false;
+		output.dynamic_upload.primary_eye = output.primary_eye;
+		output.auxiliary={};output.auxiliary_complete=false;output.pending_left=false;output.pending_left_eye=output.primary_eye;output.thermal_world=false;
 		if (production)
 		{
 			const eye_composition::event event{output.claim.views,output.records.pair_id,output.device_generation,
@@ -1242,7 +1253,9 @@ namespace vr::engine_stereo_owner_pass
 			observed.owner_id=request.owner;observed.owner_generation=request.generation;observed.owner_revision=request.revision;
 			observed.reference_id=request.reference;observed.crop=request.window;observed.auxiliary_valid=request.valid;
 			observed.active=observed.active||request.valid;
-			bool accepted=request.valid&&request.eye<2&&auxiliary_scene::valid_window(request.window);
+			const bool aer_allows_aux = request.valid && request.eye < 2 &&
+				((output.expected_eye_mask & (1u << request.eye)) != 0);
+			bool accepted=aer_allows_aux && auxiliary_scene::valid_window(request.window);
 			probe::check(observed.rejected,request.valid,probe::auxiliary_missing);
 			if(request.valid)probe::check(observed.rejected,accepted,probe::window);
 			const auto step=[&](const char* name,auto operation)
@@ -1257,7 +1270,15 @@ namespace vr::engine_stereo_owner_pass
 			step("native_thermal",[&]{return auxiliary_scene::apply_thermal(output.auxiliary_record,request);});
 			step("auxiliary_history",[&]{return auxiliary_scene::prepare_history(output.auxiliary_record,request,output.device_generation,
 				output.records.pair_id,output.auxiliary_history,output.auxiliary_next_history,output.auxiliary_reset);});
-			if(accepted){output.auxiliary=request;observed.stage="auxiliary_admitted";observed.success=true;}
+			if(accepted)
+			{
+				if(!request.full_thermal)
+				{
+					const float zero_ssr=0.0f;
+					std::memcpy(output.auxiliary_record.data()+thermal_scene::ssr_offset,&zero_ssr,sizeof(zero_ssr));
+				}
+				output.auxiliary=request;observed.stage="auxiliary_admitted";observed.success=true;
+			}
 			if(observed.active||request.valid)probe::auxiliary.record(observed);
 			// The auxiliary must be built from native thermal input BEFORE this
 			// split, including when the eye box produces no optical request.
@@ -1267,8 +1288,15 @@ namespace vr::engine_stereo_owner_pass
 				output.thermal_world=true;++thermal_scene::world_pairs;
 				thermal_scene::last_native_ssr=original.ssr;thermal_scene::last_world_ssr=world.ssr_scale;
 			}
+			if(!output.auxiliary.valid && (!request.valid || aer_allows_aux))
+				output.auxiliary_history.valid=false;
 		}
-		if(!output.auxiliary.valid) output.auxiliary_history.valid=false;
+		else
+		{
+			output.auxiliary_history.valid=false;
+		}
+		output.dynamic_upload.single_view = (output.expected_eye_mask != 0x3u && !output.auxiliary.valid);
+		output.dynamic_upload.deferred_only_until_aux = (output.expected_eye_mask != 0x3u && output.auxiliary.valid);
 		active_transaction = &output;
 		region_admission.finish(1);
 		return true;
@@ -1287,10 +1315,12 @@ namespace vr::engine_stereo_owner_pass
 		active.production_eye_timing_started_ns[eye] = active.production ?
 			eye_timing_started_ns : 0;
 		if ((eye==auxiliary_scene::view_index && (!active.production || !active.auxiliary.valid ||
-			active.auxiliary_complete || active.completed_eye_mask!=1)) ||
-			(eye==1 && active.auxiliary.valid && (!active.auxiliary_complete || active.pending_left)))
+			active.auxiliary_complete || active.completed_eye_mask!=(1u << active.primary_eye))) ||
+			(eye < 2 && (active.expected_eye_mask & (1u << eye)) == 0) ||
+			(eye!=active.primary_eye && eye < 2 && active.auxiliary.valid && (!active.auxiliary_complete || active.pending_left)))
 			{fail_transaction(active,failure::record);return nullptr;}
-		if (eye!=0) active.dynamic_index_right_count=0;
+		if (eye!=active.primary_eye) active.dynamic_index_right_count=0;
+		active.dynamic_arena_validation.reset();
 		active.current_view = eye;
 		if (eye<2 && active.scene_batch_probe_pair_active)
 		{
@@ -1314,7 +1344,7 @@ namespace vr::engine_stereo_owner_pass
 				fail_transaction(active, failure::eye_resource);
 				return nullptr;
 			}
-			if (eye == 0)
+			if (!active.eye_resource_pair_active && eye == active.primary_eye)
 			{
 				ID3D11RenderTargetView* owner_view{};
 				const auto address = native_render_contract::target_registry_base +
@@ -1324,16 +1354,17 @@ namespace vr::engine_stereo_owner_pass
 					sizeof(owner_view));
 				Microsoft::WRL::ComPtr<ID3D11Device> device;
 				active.context->GetDevice(device.GetAddressOf());
+				const auto& primary_record_bytes = (eye == 0) ? active.records.left : active.records.right;
 				std::array<engine_stereo_eye_resources::source_binding,
 					engine_stereo_eye_resources::isolated_target_count> bindings{{
 					{engine_stereo_eye_resources::isolated_target_id,
 						engine_stereo_eye_resources::role::color, owner_view},
 				}};
 				if (!owner_view || !device ||
-					!native_post_aa::append_history_bindings(active.records.left.data(), bindings) ||
+					!native_post_aa::append_history_bindings(primary_record_bytes.data(), bindings) ||
 					!engine_stereo_eye_resources::begin_pair(
 					active.records.pair_id, device.Get(), active.context.Get(),
-					active.device_generation, bindings))
+					active.device_generation, bindings, active.expected_eye_mask))
 				{
 					fail_transaction(active, failure::eye_resource);
 					return nullptr;
@@ -1350,20 +1381,21 @@ namespace vr::engine_stereo_owner_pass
 			active.eye_resource_eye_active = true;
 		}
 		std::uint8_t* eye_record{};
-		if (eye == 0)
+		if (eye == active.primary_eye)
 		{
 			eye_record = reinterpret_cast<std::uint8_t*>(
 				active.natural_record);
-			// Eye 0 executes H2's arena-owned record rather than the private clone.
+			const auto& source_record = (eye == 0) ? active.records.left : active.records.right;
+			// Primary eye executes H2's arena-owned record rather than the private clone.
 			// Mirror the only additional proven eye-local field so the backend
 			// XModel eyeOffset cannot remain at the frontend union/centre origin.
 			if (!engine_stereo_view::copy_eye_local_record_fields(eye_record,
-				active.records.left))
+				source_record))
 			{
 				fail_transaction(active, failure::record);
 				return nullptr;
 			}
-			if(active.thermal_world && !active.thermal_world_lease.install(eye_record,active.records.left))
+			if(active.thermal_world && !active.thermal_world_lease.install(eye_record,source_record))
 			{fail_transaction(active,failure::record);return nullptr;}
 		}
 		else
@@ -1541,61 +1573,96 @@ namespace vr::engine_stereo_owner_pass
 	bool begin_sun_shadow(void* data, void* record) noexcept
 	{
 		auto* active = active_transaction;
-		if (!active || !*active || !active->production || active->failed || active->current_view > 1 ||
+		if (!active || !*active || !active->production || active->failed ||
+			active->current_view >= auxiliary_scene::view_count ||
 			GetCurrentThreadId() != active->owner_thread_id || record != active->record(active->current_view) ||
 			active->claim.frontend != reinterpret_cast<std::uintptr_t>(data)) return false;
 		auto& range = active->sun_shadow;
-		if (active->current_view == 0)
+		if (active->current_view == active->primary_eye)
 		{
-			engine_stereo_sun_shadow::unwatch(); range = {}; active->sun_texture.Reset();
-			if (active->auxiliary.valid || diagnostics::sun_shadow::capturing()) return false;
+			engine_stereo_sun_shadow::unwatch();
+			range = {};
+			active->sun_texture.Reset();
+			active->sun_transparent_texture.Reset();
+			if (active->expected_eye_mask != 0x3u && !active->auxiliary.valid) return false;
+			if (diagnostics::sun_shadow::capturing() || !render_tuning::sun_shadow_reuse.load(std::memory_order_relaxed)) return false;
 			h2_gpu_context_lock lock;
-			if (lock && engine_stereo_sun_shadow::snapshot(data, record, range.left, active->sun_texture))
+			if (lock && engine_stereo_sun_shadow::snapshot(data, record, range.left,
+				active->sun_texture, &active->sun_transparent_texture, true))
 			{
 				Microsoft::WRL::ComPtr<ID3D11Device> source_device, device;
 				active->sun_texture->GetDevice(&source_device); active->context->GetDevice(&device);
 				if (source_device != device || active->context->GetType() != D3D11_DEVICE_CONTEXT_IMMEDIATE) return false;
+				if (active->sun_transparent_texture)
+				{
+					Microsoft::WRL::ComPtr<ID3D11Device> trans_device;
+					active->sun_transparent_texture->GetDevice(&trans_device);
+					if (trans_device != device) return false;
+				}
 				range.begin = active->dynamic_index_left_count; range.open = true;
-				engine_stereo_sun_shadow::watch(reinterpret_cast<ID3D11Resource*>(range.left.resource), active->context.Get());
+				engine_stereo_sun_shadow::watch(
+					reinterpret_cast<ID3D11Resource*>(range.left.resource),
+					active->context.Get(),
+					reinterpret_cast<ID3D11Resource*>(range.left.transparent_resource));
 			}
 			return false;
 		}
-		if (!range.valid || active->auxiliary.valid || diagnostics::sun_shadow::capturing())
+		const bool is_aux = (active->current_view == auxiliary_scene::view_index);
+		if (!range.valid || diagnostics::sun_shadow::capturing())
 		{
-			engine_stereo_sun_shadow::note_refusal(); engine_stereo_sun_shadow::unwatch(); return false;
+			engine_stereo_sun_shadow::note_refusal();
+			engine_stereo_sun_shadow::unwatch();
+			range.valid = false;
+			return false;
 		}
 		// Match the native serialization point before consuming the image. Any
-		// intervening writer or unexplained command list keeps the right draw.
+		// intervening writer or unexplained command list keeps the native draw.
 		h2_gpu_context_lock lock;
 		engine_stereo_sun_shadow::inputs right;
-		Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;
-		const bool reuse = lock && engine_stereo_sun_shadow::watching(range.left.resource, active->context.Get()) &&
-			engine_stereo_sun_shadow::snapshot(data, record, right, texture) &&
+		Microsoft::WRL::ComPtr<ID3D11Texture2D> texture, trans_texture;
+		const bool reuse = lock &&
+			engine_stereo_sun_shadow::watching(
+				range.left.resource, active->context.Get(), range.left.transparent_resource) &&
+			engine_stereo_sun_shadow::snapshot(data, record, right, texture, &trans_texture, false) &&
 			range.accepts(right, active->dynamic_index_right_count, active->dynamic_index_left_count,
 				engine_stereo_sun_shadow::modified());
 		if (reuse)
 		{
 			active->dynamic_index_right_count = range.end;
 			publish_dynamic_index_boundary_counts(*active);
-			engine_stereo_sun_shadow::note_skip(range.end - range.begin);
+			engine_stereo_sun_shadow::note_skip(range.end - range.begin, is_aux);
+			if (!is_aux) engine_stereo_sun_shadow::unwatch();
 		}
-		else engine_stereo_sun_shadow::note_refusal();
-		engine_stereo_sun_shadow::unwatch();
+		else
+		{
+			if (!engine_stereo_sun_shadow::modified())
+			{
+				engine_stereo_sun_shadow::note_right_mismatch();
+			}
+			engine_stereo_sun_shadow::note_refusal();
+			range.valid = false;
+			engine_stereo_sun_shadow::unwatch();
+		}
 		return reuse;
 	}
 	void end_sun_shadow(void* data, void* record) noexcept
 	{
 		engine_stereo_sun_shadow::finish_left();
 		auto* active = active_transaction;
-		if (!active || !*active || !active->production || active->failed || active->current_view != 0 ||
-			GetCurrentThreadId() != active->owner_thread_id || record != active->record(0) || !active->sun_shadow.open) return;
+		if (!active || !*active || !active->production || active->failed || active->current_view != active->primary_eye ||
+			GetCurrentThreadId() != active->owner_thread_id || record != active->record(active->primary_eye) || !active->sun_shadow.open) return;
 		auto& range = active->sun_shadow;
 		range.open = false; range.end = active->dynamic_index_left_count;
 		engine_stereo_sun_shadow::inputs after;
-		Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;
-		if (!engine_stereo_sun_shadow::snapshot(data, record, after, texture) || !(after == range.left) ||
-			range.end <= range.begin || range.end > maximum_dynamic_index_boundaries_per_eye)
-		{ engine_stereo_sun_shadow::unwatch(); return; }
+		Microsoft::WRL::ComPtr<ID3D11Texture2D> texture, trans_texture;
+		if (!engine_stereo_sun_shadow::snapshot(data, record, after, texture, &trans_texture, false) ||
+			!(after == range.left) || range.end < range.begin ||
+			range.end > maximum_dynamic_index_boundaries_per_eye)
+		{
+			engine_stereo_sun_shadow::note_post_left_rejection();
+			engine_stereo_sun_shadow::unwatch();
+			return;
+		}
 		range.valid = true;
 		engine_stereo_sun_shadow::note_left();
 	}
@@ -1625,11 +1692,11 @@ namespace vr::engine_stereo_owner_pass
 		{
 			return;
 		}
-		Microsoft::WRL::ComPtr<ID3D11RenderTargetView> view;
-		context->OMGetRenderTargets(1, view.GetAddressOf(), nullptr);
 		const auto target_index = native_display_contract::target_index(target_id);
 		if (target_index < native_display_contract::target_count)
 		{
+			Microsoft::WRL::ComPtr<ID3D11RenderTargetView> view;
+			context->OMGetRenderTargets(1, view.GetAddressOf(), nullptr);
 			if (!view) return;
 			Microsoft::WRL::ComPtr<ID3D11Resource> resource;
 			view->GetResource(&resource);
@@ -1655,7 +1722,7 @@ namespace vr::engine_stereo_owner_pass
 		// shared light metadata before the next eye/auxiliary view or natural tail.
 		if (GetCurrentThreadId() == active.owner_thread_id) active.light_views.restore();
 		const auto restore_thermal=gsl::finally([&]() noexcept
-		{if(eye==0 && GetCurrentThreadId()==active.owner_thread_id)active.thermal_world_lease.restore();});
+		{if(eye==active.primary_eye && GetCurrentThreadId()==active.owner_thread_id)active.thermal_world_lease.restore();});
 		if (active.scene_batch_probe_eye_active)
 		{
 			if (!engine_stereo_scene_batch_probe::end_eye(
@@ -1668,9 +1735,7 @@ namespace vr::engine_stereo_owner_pass
 		}
 		if (active.effect_timeline_eye_active && eye < 2)
 		{
-			const auto* const record = eye == 0 ?
-				reinterpret_cast<const void*>(active.natural_record) :
-				static_cast<const void*>(active.records.right.data());
+			const auto* const record = active.record(eye);
 			engine_stereo_effect_timeline::end_eye(active.records.pair_id, eye, record);
 			active.effect_timeline_eye_active = false;
 		}
@@ -1719,7 +1784,7 @@ namespace vr::engine_stereo_owner_pass
 		// The right owner consumed the corresponding left index origin at each
 		// source-matching view-copy boundary. Return H2's arena descriptor to the
 		// exact natural post-left state before any copy or transaction exit.
-		if (eye != 0 && active.dynamic_index_scope_active)
+		if (eye != active.primary_eye && active.dynamic_index_scope_active)
 		{
 			const auto restore_started_ns = active.production ? timing_now_ns() : 0;
 			const auto restore_timing_scope = gsl::finally([restore_started_ns]() noexcept
@@ -1736,7 +1801,7 @@ namespace vr::engine_stereo_owner_pass
 				fail_transaction(active, failure::dynamic_mesh);
 			}
 		}
-		if (eye != 0)
+		if (eye != active.primary_eye && (active.expected_eye_mask == 0x3u || active.auxiliary.valid))
 		{
 			publish_dynamic_index_boundary_counts(active);
 			if (active.dynamic_index_right_count != active.dynamic_index_left_count)
@@ -1750,8 +1815,8 @@ namespace vr::engine_stereo_owner_pass
 		// read-only census before validation/copy work adds non-scene calls.
 		if (active.gpu_census_eye_active)
 		{
-			const auto record = eye == 0 ? active.natural_record : eye == 1 ?
-				reinterpret_cast<std::uintptr_t>(active.records.right.data()) : 0;
+			const auto record = eye < 2 ?
+				reinterpret_cast<std::uintptr_t>(active.record(eye)) : 0;
 			engine_stereo_gpu_census::note_dynamic_fx_arena_boundary(
 				active.records.pair_id, eye,
 				engine_stereo_gpu_census::dynamic_fx_arena_phase::eye_end, record);
@@ -1782,12 +1847,15 @@ namespace vr::engine_stereo_owner_pass
 		// These fields are not yet mutated: the census distinguishes lists that H2
 		// finalized per eye from lists that retained the natural center/rebase, so one
 		// test run can decide whether a separate list-origin propagation is required.
-		const auto list_census = census_model_list_origins(record,
-			active.source_primary_origin);
-		active.model_list_eye_origin_matches[eye] = list_census.eye_matches;
-		active.model_list_center_origin_matches[eye] = list_census.center_matches;
-		active.model_list_zero_origins[eye] = list_census.zeros;
-		active.model_list_other_origins[eye] = list_census.other;
+		if (!active.production || debug_options::enabled(debug_options::probe::view))
+		{
+			const auto list_census = census_model_list_origins(record,
+				active.source_primary_origin);
+			active.model_list_eye_origin_matches[eye] = list_census.eye_matches;
+			active.model_list_center_origin_matches[eye] = list_census.center_matches;
+			active.model_list_zero_origins[eye] = list_census.zeros;
+			active.model_list_other_origins[eye] = list_census.other;
+		}
 		engine_stereo_view::camera_model_origin_census camera_model_census{};
 		if (!engine_stereo_view::census_camera_model_list_origins(record,
 			camera_model_census))
@@ -1845,7 +1913,7 @@ namespace vr::engine_stereo_owner_pass
 				fail_transaction(active, failure::source_contract);
 				return false;
 			}
-			if (eye == 0) active.source_description = description;
+			if (eye == active.primary_eye) active.source_description = description;
 			else if (std::memcmp(&description, &active.source_description,
 				sizeof(description)) != 0)
 			{
@@ -1880,42 +1948,84 @@ namespace vr::engine_stereo_owner_pass
 			std::memcpy(&scene_image, reinterpret_cast<const void*>(
 				native_render_contract::target_registry_base + route.source *
 				native_render_contract::target_registry_stride), sizeof(scene_image));
-			Microsoft::WRL::ComPtr<ID3D11Resource> scene_resource;
-			Microsoft::WRL::ComPtr<ID3D11Texture2D> scene_source;
-			if (scene_image && scene_image->texture.shaderView)
-				scene_image->texture.shaderView->GetResource(&scene_resource);
-			if (!scene_resource || scene_image->texture.map != active.sources[eye].Get() ||
-				FAILED(scene_resource.As(&scene_source)) ||
-				scene_source.Get() != active.sources[eye].Get())
-			{
-				fail_transaction(active, failure::source_contract);
-				return false;
-			}
-			// The outer scene owner ends BEFORE H2's final PostFX. Run the original
-			// display transform for this eye into its native-sized ping-pong target.
-			// Preserve the selected raw HDR source for the natural H2 tail.
 			ID3D11RenderTargetView* display_view{};
 			std::memcpy(&display_view, reinterpret_cast<const void*>(
 				native_render_contract::target_registry_base + route.destination *
 				native_render_contract::target_registry_stride + sizeof(void*)), sizeof(display_view));
-			Microsoft::WRL::ComPtr<ID3D11Resource> display_resource;
+
+			struct validated_route_cache_entry
+			{
+				std::uint64_t generation{};
+				ID3D11Texture2D* source_texture{};
+				ID3D11ShaderResourceView* scene_srv{};
+				ID3D11RenderTargetView* display_rtv{};
+				ID3D11Texture2D* display_texture{};
+				D3D11_TEXTURE2D_DESC display_description{};
+			};
+			static thread_local std::array<validated_route_cache_entry,
+				auxiliary_scene::view_count> route_cache{};
+			auto& cached_route = route_cache[eye];
+
 			Microsoft::WRL::ComPtr<ID3D11Texture2D> display_source;
 			D3D11_TEXTURE2D_DESC display_description{};
-			if (display_view) display_view->GetResource(&display_resource);
-			if (display_resource && SUCCEEDED(display_resource.As(&display_source)))
-				display_source->GetDesc(&display_description);
-			Microsoft::WRL::ComPtr<ID3D11Device> display_device;
-			Microsoft::WRL::ComPtr<ID3D11Device> scene_device;
-			if (display_source) display_source->GetDevice(&display_device);
-			active.sources[eye]->GetDevice(&scene_device);
-			display_format.store(display_description.Format, std::memory_order_relaxed);
-			display_bind_flags.store(display_description.BindFlags, std::memory_order_relaxed);
-			const char* display_error = !display_source ? "target_missing" :
-				display_source.Get() == active.sources[eye].Get() ? "source_alias" :
-				display_device.Get() != scene_device.Get() ? "device" :
-				!supports_display_source(display_description) ? "descriptor" :
-				display_description.Width != description.Width ||
-				display_description.Height != description.Height ? "extent" : nullptr;
+			const char* display_error{};
+
+			if (scene_image && scene_image->texture.shaderView && display_view &&
+				cached_route.generation == active.device_generation &&
+				cached_route.source_texture == active.sources[eye].Get() &&
+				scene_image->texture.map == cached_route.source_texture &&
+				scene_image->texture.shaderView == cached_route.scene_srv &&
+				display_view == cached_route.display_rtv &&
+				cached_route.display_texture != nullptr &&
+				cached_route.display_description.Width == description.Width &&
+				cached_route.display_description.Height == description.Height)
+			{
+				display_source = cached_route.display_texture;
+				display_description = cached_route.display_description;
+				display_format.store(display_description.Format, std::memory_order_relaxed);
+				display_bind_flags.store(display_description.BindFlags, std::memory_order_relaxed);
+			}
+			else
+			{
+				Microsoft::WRL::ComPtr<ID3D11Resource> scene_resource;
+				Microsoft::WRL::ComPtr<ID3D11Texture2D> scene_source;
+				if (scene_image && scene_image->texture.shaderView)
+					scene_image->texture.shaderView->GetResource(&scene_resource);
+				if (!scene_resource || scene_image->texture.map != active.sources[eye].Get() ||
+					FAILED(scene_resource.As(&scene_source)) ||
+					scene_source.Get() != active.sources[eye].Get())
+				{
+					fail_transaction(active, failure::source_contract);
+					return false;
+				}
+				Microsoft::WRL::ComPtr<ID3D11Resource> display_resource;
+				if (display_view) display_view->GetResource(&display_resource);
+				if (display_resource && SUCCEEDED(display_resource.As(&display_source)))
+					display_source->GetDesc(&display_description);
+				Microsoft::WRL::ComPtr<ID3D11Device> display_device;
+				Microsoft::WRL::ComPtr<ID3D11Device> scene_device;
+				if (display_source) display_source->GetDevice(&display_device);
+				active.sources[eye]->GetDevice(&scene_device);
+				display_format.store(display_description.Format, std::memory_order_relaxed);
+				display_bind_flags.store(display_description.BindFlags, std::memory_order_relaxed);
+				display_error = !display_source ? "target_missing" :
+					display_source.Get() == active.sources[eye].Get() ? "source_alias" :
+					display_device.Get() != scene_device.Get() ? "device" :
+					!supports_display_source(display_description) ? "descriptor" :
+					display_description.Width != description.Width ||
+					display_description.Height != description.Height ? "extent" : nullptr;
+				if (!display_error)
+				{
+					cached_route = {
+						active.device_generation,
+						active.sources[eye].Get(),
+						scene_image->texture.shaderView,
+						display_view,
+						display_source.Get(),
+						display_description,
+					};
+				}
+			}
 			if (!display_error && (!display_transform ||
 				!display_transform(const_cast<std::uint8_t*>(record), route,
 					{active.records.pair_id, active.device_generation, eye,
@@ -1956,16 +2066,17 @@ namespace vr::engine_stereo_owner_pass
 				active.current_view=auxiliary_scene::no_view;
 				return true;
 			}
-			if (eye==0 && active.auxiliary.valid)
+			if (eye==active.primary_eye && active.auxiliary.valid)
 			{
-				// Preserve left display/depth before the extra owner reuses native
+				// Preserve primary eye display/depth before the extra owner reuses native
 				// scratch targets. Composition stays outside the native-session lock.
 				if (!composition.scene_depth || !active.pending_left_image.capture(active.context.Get(),
 					display_source.Get(),composition.scene_depth,active.device_generation))
 					{fail_transaction(active,failure::copy);return false;}
 				active.pending_left=true;active.pending_left_target=route.destination;
+				active.pending_left_eye=eye;
 				active.pending_left_native=display_source;
-				active.completed_eye_mask|=1u;active.current_view=auxiliary_scene::no_view;
+				active.completed_eye_mask|=(1u << eye);active.current_view=auxiliary_scene::no_view;
 				return true;
 			}
 			composition.auxiliary=&active.auxiliary;
@@ -2038,14 +2149,16 @@ namespace vr::engine_stereo_owner_pass
 
 	bool finish_pending_left(transaction& active) noexcept
 	{
+		const auto eye = active.pending_left_eye;
 		if(!active || active.failed || !active.pending_left || !active.auxiliary_complete ||
-			active.current_view!=auxiliary_scene::no_view || active.completed_eye_mask!=1 ||
+			active.current_view!=auxiliary_scene::no_view || eye >= 2 ||
+			active.completed_eye_mask!=(1u << eye) ||
 			GetCurrentThreadId()!=active.owner_thread_id) return false;
 		h2_gpu_context_lock lock;
 		if(!lock) {fail_transaction(active,failure::copy);return false;}
 		const auto copy_started=timing_now_ns();
 		eye_composition::event event{active.claim.views,active.records.pair_id,active.device_generation,
-			0,active.source_description.Width,active.source_description.Height,
+			eye,active.source_description.Width,active.source_description.Height,
 			eye_composition::model_origins_for(active.claim.views,active.records)};
 		event.scene_depth=active.pending_left_image.depth_view.Get();
 		event.auxiliary=&active.auxiliary;event.auxiliary_image=active.auxiliary_image.view.Get();
@@ -2054,12 +2167,12 @@ namespace vr::engine_stereo_owner_pass
 		if(!active.pending_left_native || active.pending_left_native==active.pending_left_image.color)
 			{fail_transaction(active,failure::copy);return false;}
 		active.context->CopyResource(active.pending_left_native.Get(),active.pending_left_image.color.Get());
-		if(!native_render_session::active().copy_eye(active.records.pair_id,0,active.pending_left_native.Get(),
+		if(!native_render_session::active().copy_eye(active.records.pair_id,eye,active.pending_left_native.Get(),
 			active.pending_left_target,active.context.Get(),&event))
 			{fail_transaction(active,failure::copy);return false;}
 		active.pending_left=false;
-		record_timing(production_native_copy_timing_samples[0],production_native_copy_timing_last_us[0],
-			production_native_copy_timing_max_us[0],production_native_copy_timing_total_us[0],copy_started);
+		record_timing(production_native_copy_timing_samples[eye],production_native_copy_timing_last_us[eye],
+			production_native_copy_timing_max_us[eye],production_native_copy_timing_total_us[eye],copy_started);
 		production_eye_copies.fetch_add(1,std::memory_order_relaxed);
 		return true;
 	}
@@ -2067,6 +2180,7 @@ namespace vr::engine_stereo_owner_pass
 	void end(transaction& active) noexcept
 	{
 		if (!active) return;
+		active.dynamic_arena_validation.reset();
 		if (GetCurrentThreadId() == active.owner_thread_id) active.light_views.restore();
 		if(GetCurrentThreadId()==active.owner_thread_id)active.thermal_world_lease.restore();
 		if(active.failed) active.auxiliary_history.valid=false;
@@ -2104,7 +2218,7 @@ namespace vr::engine_stereo_owner_pass
 					active.device_generation);
 			}
 			else if (!active.failed && !active.eye_resource_eye_active &&
-				active.completed_eye_mask == 0x3)
+				active.completed_eye_mask == active.expected_eye_mask)
 			{
 				if (!engine_stereo_eye_resources::end_pair(active.records.pair_id))
 				{
@@ -2130,7 +2244,7 @@ namespace vr::engine_stereo_owner_pass
 		if (active.scene_batch_probe_pair_active)
 		{
 			engine_stereo_scene_batch_probe::end_pair(active.records.pair_id,
-				!active.failed && active.completed_eye_mask == 0x3);
+				!active.failed && active.completed_eye_mask == active.expected_eye_mask);
 			active.scene_batch_probe_pair_active = false;
 			active.scene_batch_probe_eye_active = false;
 		}
@@ -2157,14 +2271,14 @@ namespace vr::engine_stereo_owner_pass
 		if (active.effect_timeline_pair_active)
 		{
 			engine_stereo_effect_timeline::end_pair(active.records.pair_id,
-				!active.failed && active.completed_eye_mask == 0x3);
+				!active.failed && active.completed_eye_mask == active.expected_eye_mask);
 			active.effect_timeline_pair_active = false;
 			active.effect_timeline_eye_active = false;
 		}
 		if (active.production)
 		{
 			if (active_transaction != &active || active.current_view < auxiliary_scene::view_count ||
-				active.completed_eye_mask != 0x3 ||
+				active.completed_eye_mask != active.expected_eye_mask ||
 				!native_render_session::active().pair_published(active.records.pair_id))
 			{
 				fail_transaction(active, failure::copy);
@@ -2173,7 +2287,7 @@ namespace vr::engine_stereo_owner_pass
 			{
 				std::lock_guard lock(temporal_history_mutex);
 				if (engine_stereo_view::commit_temporal_history(temporal_history_state,
-					active.temporal_history))
+					active.temporal_history, static_cast<std::uint8_t>(active.completed_eye_mask)))
 				{
 					temporal_history_commits.fetch_add(1, std::memory_order_relaxed);
 				}
@@ -2218,7 +2332,7 @@ namespace vr::engine_stereo_owner_pass
 				publish_model_list_census(active);
 				production_completions.fetch_add(1, std::memory_order_relaxed);
 			}
-			native_post_aa::finish_pair(active.records.pair_id, !active.failed);
+			native_post_aa::finish_pair(active.records.pair_id, !active.failed, active.expected_eye_mask);
 			engine_stereo_binding::release(active.claim);
 			if (active_transaction == &active) active_transaction = nullptr;
 			production_pair.store(0, std::memory_order_release);

@@ -1,3 +1,21 @@
+# Overlord — combined build
+
+An unofficial build for *Modern Warfare 2 Campaign Remastered* that merges:
+
+- **[Overlord](https://github.com/Aeka0/Overlord)** Beta 8 by Aeka0, the original VR mod.
+- **[OptiLord](https://github.com/Technoidvr/cod-mw2-remastered-vr-mod-optimisation)** 0.9.3 by TechnoidVR: performance work, DXVK, FSR, extra gameplay options. See [OPTIMIZATIONS.md](OPTIMIZATIONS.md) and [CHANGELOG.md](CHANGELOG.md).
+- This fork: [room scale](docs/vr-roomscale-movement.md), [visible body and shadows](docs/vr-visible-body.md), [input that survives stutters](docs/vr-input-stalls.md), and knife hits on training targets.
+
+Where both changed the same thing, this fork's room scale and stall handling are used instead of OptiLord's.
+Do not report problems with this build to either project.
+
+**Install:** run `Overlord-Setup.exe` from a build's artifacts. It installs this mod for MW2 Campaign Remastered
+and [MWR-VR](https://github.com/lesan0622/MWR-VR) for Modern Warfare Remastered. See [Combined installer](docs/combined-installer.md).
+
+The original README follows.
+
+---
+
 # Overlord
 
 English | [简体中文](README.zh-CN.md)

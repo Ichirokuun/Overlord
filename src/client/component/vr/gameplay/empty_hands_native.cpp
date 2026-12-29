@@ -492,6 +492,10 @@ namespace vr::gameplay::hands::empty_native
 		if (!installed || !game::CL_IsCgameInitialized()) return {};
 		return std::string(selected_character());
 	}
+	game::XModel* character_hands()
+	{
+		return installed && game::CL_IsCgameInitialized() ? character_model() : nullptr;
+	}
 	std::string shadow_report()
 	{
 		std::string out;
@@ -545,7 +549,13 @@ namespace vr::gameplay::hands::owned_native
 {
 	bool active() noexcept
 	{
-		const auto* enabled=game::Dvar_FindVar("vr_independentHands");
+		static std::atomic<const game::dvar_t*> cached_independent_hands{nullptr};
+		const auto* enabled = cached_independent_hands.load(std::memory_order_acquire);
+		if (!enabled)
+		{
+			enabled = game::Dvar_FindVar("vr_independentHands");
+			if (enabled) cached_independent_hands.store(enabled, std::memory_order_release);
+		}
 		return empty_native::alive && empty_native::installed && empty_native::prepared_hands.load() &&
 			game::CL_IsCgameInitialized() && weapons::carry::active() && enabled && enabled->current.enabled;
 	}

@@ -182,6 +182,64 @@
     "description": "settings.cameraBobHint"
   },
   {
+    "name": "vr_renderScale",
+    "category": "basics",
+    "group": "settings.performance",
+    "label": "settings.renderScale",
+    "type": "number",
+    "unit": "unit.percent",
+    "description": "settings.renderScaleHint"
+  },
+  {
+    "name": "vr_sharpening",
+    "category": "basics",
+    "group": "settings.performance",
+    "label": "settings.sharpening",
+    "type": "number",
+    "unit": "unit.percent",
+    "description": "settings.sharpeningHint"
+  },
+  {
+    "name": "vr_hiddenAreaMesh",
+    "category": "basics",
+    "group": "settings.performance",
+    "label": "settings.hiddenAreaMesh",
+    "type": "toggle",
+    "description": "settings.hiddenAreaMeshHint"
+  },
+  {
+    "name": "vr_scopeRenderMode",
+    "category": "basics",
+    "group": "settings.performance",
+    "label": "settings.scopeRenderMode",
+    "type": "choice",
+    "description": "settings.scopeRenderModeHint"
+  },
+  {
+    "name": "vr_fsr",
+    "category": "basics",
+    "group": "settings.performance",
+    "label": "settings.fsr",
+    "type": "toggle",
+    "description": "settings.fsrHint"
+  },
+  {
+    "name": "vr_dxvk",
+    "category": "basics",
+    "group": "settings.performance",
+    "label": "settings.dxvk",
+    "type": "toggle",
+    "description": "settings.dxvkHint"
+  },
+  {
+    "name": "vr_alternateEye",
+    "category": "basics",
+    "group": "settings.performance",
+    "label": "settings.alternateEye",
+    "type": "toggle",
+    "description": "settings.alternateEyeHint"
+  },
+  {
     "name": "vr_worldScale",
     "category": "calibration",
     "group": "settings.worldScale",
@@ -796,6 +854,15 @@
     "label": "settings.smartAmmoSelection",
     "type": "toggle",
     "description": "settings.smartAmmoSelectionHint"
+  },
+  {
+    "name": "vr_holsterBackWidth",
+    "category": "gameplay",
+    "group": "settings.weaponInteraction",
+    "label": "settings.shoulderHolsterWidth",
+    "type": "number",
+    "unit": "unit.meters",
+    "description": "settings.shoulderHolsterWidthHint"
   },
   {
     "name": "vr_cheatHealth",

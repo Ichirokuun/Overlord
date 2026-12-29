@@ -57,7 +57,8 @@ namespace vr
 			if (identity == 0) return false;
 			const auto start = detail::stereo_pointer_slot<buckets>(identity) * ways;
 			for (std::size_t i{}; i < ways; ++i)
-				if (entries_[start + i] == identity) return true;
+				if (slots_[start + i].generation == generation_ &&
+					slots_[start + i].identity == identity) return true;
 			return false;
 		}
 
@@ -66,16 +67,32 @@ namespace vr
 			if (identity == 0) return;
 			const auto start = detail::stereo_pointer_slot<buckets>(identity) * ways;
 			for (std::size_t i{}; i < ways; ++i)
-				if (entries_[start + i] == identity) return;
+				if (slots_[start + i].generation == generation_ &&
+					slots_[start + i].identity == identity) return;
 			// Four colliding material views can coexist instead of repeatedly
 			// calling GetResource. Storage and lifetime remain bounded per pair.
-			for (auto i = ways - 1; i != 0; --i) entries_[start + i] = entries_[start + i - 1];
-			entries_[start] = identity;
+			for (auto i = ways - 1; i != 0; --i)
+				slots_[start + i] = slots_[start + i - 1];
+			slots_[start] = {identity, generation_};
 		}
 
-		void clear() noexcept { entries_.fill(0); }
+		void clear() noexcept
+		{
+			++generation_;
+			if (generation_ == 0)
+			{
+				slots_.fill({});
+				generation_ = 1;
+			}
+		}
 
 	private:
-		std::array<std::uintptr_t, Capacity> entries_{};
+		struct slot
+		{
+			std::uintptr_t identity{};
+			std::uint32_t generation{};
+		};
+		std::array<slot, Capacity> slots_{};
+		std::uint32_t generation_{1};
 	};
 }

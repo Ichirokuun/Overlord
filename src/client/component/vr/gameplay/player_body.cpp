@@ -8,9 +8,13 @@
 #include "native_scripted_control.hpp"
 #include "notebook_runtime.hpp"
 #include "roomscale_movement.hpp"
+#include "viewmodel_visibility.hpp"
 #include "campaign/cliffhanger/physical.hpp"
 #include "vehicles/runtime.hpp"
+#include "../engine_stereo_sun_shadow.hpp"
+#include "../first_person_size.hpp"
 #include "../head_pose_bridge.hpp"
+#include "../render_tuning.hpp"
 #include "../settings.hpp"
 #include "component/command.hpp"
 #include "component/console.hpp"
@@ -43,6 +47,7 @@ namespace vr::gameplay::player_body
 		rig skeleton;
 		animator motion;
 		std::string model_name, chosen_for, rejections, skeletons; // Better matches which failed.
+		weapons::viewmodel_visibility::trimmed_body sleeves; // Changes only while no body model exists.
 		std::vector<std::string> loaded; // Suitable names, for vr_body_status.
 		clock::time_point last_frame{};
 
@@ -80,6 +85,22 @@ namespace vr::gameplay::player_body
 					{{b.trans[0], b.trans[1], b.trans[2]}, {b.quat[0], b.quat[1], b.quat[2], b.quat[3]}}};
 			}
 			return bind_rig({bones.data(), source.numBones});
+		}
+
+		// The body, hands and weapons are part of the draw lists compared before
+		// the second eye reuses the first eye's sun shadow map.
+		std::string sun_shadow_status()
+		{
+			const auto sun = engine_stereo_sun_shadow::get_counters();
+			return std::format("sun_shadow_reuse enabled={} first_eye={} reused={} drawn_again={} lists_differ={}\n",
+				render_tuning::sun_shadow_reuse.load(std::memory_order_relaxed), sun.left, sun.skipped, sun.refused, sun.reject_right_mismatch);
+		}
+
+		// Under the native pose lock: draw the body with its trimmed sleeves.
+		void show_trimmed(const void* object, const void* matrices, std::uint32_t epoch, float) noexcept
+		{
+			if (sleeves.ready)
+				weapons::viewmodel_visibility::publish(object, matrices, epoch, sleeves.mask, weapons::part_visibility::skinned_groups);
 		}
 
 		std::string describe(const game::XModel& source)
@@ -156,6 +177,8 @@ namespace vr::gameplay::player_body
 				candidates.clear();
 				if (asset && asset->name && std::string_view(asset->name) == chosen) candidates.push_back({chosen, asset, 1000});
 			}
+			auto starts = weapons::viewmodel_visibility::sleeve_starts(hands::empty_native::character_hands());
+			for (auto& start : starts) if (start) *start *= first_person_size::value();
 			std::string failures = candidates.empty() ? "no suitable model loaded" : "", details;
 			int described{};
 			const auto fail = [&](const candidate& c, const char* reason)
@@ -167,8 +190,13 @@ namespace vr::gameplay::player_body
 			{
 				const auto bound = read_rig(*c.model);
 				if (!bound.valid()) { fail(c, bound.rejection); continue; }
+				{
+					auto trimmed = weapons::viewmodel_visibility::prepare_trimmed_body(c.model, starts);
+					const std::lock_guard lock(mutex);
+					sleeves = std::move(trimmed);
+				}
 				auto created = std::make_unique<scene_models::skeletal_model>();
-				if (!created->create(c.model)) { fail(c, "native skeleton rejected"); continue; }
+				if (!created->create(c.model, nullptr, show_trimmed)) { fail(c, "native skeleton rejected"); continue; }
 				{
 					const std::lock_guard lock(mutex);
 					model = std::move(created);
@@ -228,6 +256,7 @@ namespace vr::gameplay::player_body
 			in.units_per_meter = view.units_per_meter;
 			in.back_meters = back_offset ? back_offset->current.value : in.back_meters;
 			const auto arms = hands::solved_arms_bridge::latest(view.generation, {view.world_origin, from_axis(view.world_yaw_axis)}, now);
+			in.pull = sleeves.pull;
 			joined_arms = 0;
 			for (unsigned side = 0; side < 2; ++side)
 			{
@@ -267,6 +296,8 @@ namespace vr::gameplay::player_body
 		auto out = std::format("player_body enabled={} state={} model={} bones={} hands={} arms={} submitted={} rejected={}\nplayer_body_rejections {}\n",
 			enabled && enabled->current.enabled, state.load(), model_name.empty() ? "none" : model_name, skeleton.count,
 			hands_name.empty() ? "none" : hands_name, joined_arms.load(), submitted.load(), rejected.load(), rejections.empty() ? "none" : rejections);
+		out += std::format("player_body_sleeves trimmed={} complete={} left={:.1f} right={:.1f} drawn_back={} {}\n",
+			sleeves.ready, sleeves.complete, sleeves.ends[0], sleeves.ends[1], sleeves.pull[0] > 0, sleeves.note);
 		out += "player_body_candidates";
 		for (const auto& name : loaded) out += ' ' + name;
 		return out + '\n';
@@ -293,7 +324,7 @@ namespace vr::gameplay::player_body
 			fastfiles::on_pre_unload([] { retire("no level loaded", true); next_search = {}; });
 			command::add("vr_body_status", []
 			{
-				auto report = status() + first_person_shadow::status() + lamp_shadow::status();
+				auto report = status() + first_person_shadow::status() + lamp_shadow::status() + sun_shadow_status();
 				console::info("%s", report.c_str());
 				{
 					const std::lock_guard lock(mutex);

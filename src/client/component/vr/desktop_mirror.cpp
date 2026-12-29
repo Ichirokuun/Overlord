@@ -9,6 +9,7 @@
 #include "component/console.hpp"
 #include "game/game.hpp"
 #include <d3dcompiler.h>
+#include "dxbc_checksum.hpp"
 #include <atomic>
 
 namespace vr::desktop_mirror
@@ -69,7 +70,7 @@ namespace vr::desktop_mirror
 			{
 				Microsoft::WRL::ComPtr<ID3DBlob> code,errors;
 				const D3D_SHADER_MACRO macros[]{{"STABILIZED","1"},{nullptr,nullptr}};
-				resources.error=D3DCompile(pixel_shader,sizeof(pixel_shader)-1,"h2v-stabilized-mirror",macros,nullptr,"main","ps_4_0",D3DCOMPILE_OPTIMIZATION_LEVEL3,0,&code,&errors);
+				resources.error=vr::dxbc_checksum::compile_signed(pixel_shader,sizeof(pixel_shader)-1,"h2v-stabilized-mirror",macros,nullptr,"main","ps_4_0",D3DCOMPILE_OPTIMIZATION_LEVEL3,0,&code,&errors);
 				if(SUCCEEDED(resources.error))resources.error=device->CreatePixelShader(code->GetBufferPointer(),code->GetBufferSize(),nullptr,&resources.stabilized_shader);
 				if(FAILED(resources.error))return false;
 				D3D11_BUFFER_DESC desc{};desc.ByteWidth=48;desc.Usage=D3D11_USAGE_DEFAULT;desc.BindFlags=D3D11_BIND_CONSTANT_BUFFER;
@@ -90,12 +91,17 @@ namespace vr::desktop_mirror
 				resources.generation = eye.generation;
 			}
 			if (FAILED(resources.error)) return nullptr;
+			if (resources.shader)
+			{
+				for (const auto& source : resources.sources)
+					if (source.texture.Get() == eye.texture.Get()) return source.view.Get();
+			}
 			Microsoft::WRL::ComPtr<ID3D11Device> device;
 			eye.texture->GetDevice(&device);
 			if (!resources.shader)
 			{
 				Microsoft::WRL::ComPtr<ID3DBlob> code, errors;
-				resources.error = D3DCompile(pixel_shader, sizeof(pixel_shader) - 1,
+				resources.error = vr::dxbc_checksum::compile_signed(pixel_shader, sizeof(pixel_shader) - 1,
 					"h2v-desktop-mirror", nullptr, nullptr, "main", "ps_4_0",
 					D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &errors);
 				if (FAILED(resources.error) && errors) console::error("[VR] desktop mirror shader: %s\n",
@@ -125,6 +131,13 @@ namespace vr::desktop_mirror
 			recording_frame::publish_viewport(mirror_ready ? viewport->Size.x : 0,
 				mirror_ready ? viewport->Size.y : 0,horizontal_fov,source_eye);
 		});
+		const auto hwnd = viewport ? static_cast<HWND>(viewport->PlatformHandleRaw) : nullptr;
+		if (hwnd != nullptr && IsIconic(hwnd))
+		{
+			camera_filter.reset();
+			last_state.store(state::invalid_view, std::memory_order_relaxed);
+			return;
+		}
 		// Native menus/console are still needed on the desktop. They are not a
 		// third scene render and must remain usable while the HMD is unavailable.
 		if (!game::CL_IsCgameInitialized() || *game::keyCatchers != 0)
