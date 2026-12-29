@@ -196,6 +196,22 @@ namespace player_body_tests
 			check(hidden, "the body's forearms and hands stay hidden");
 			check(rest, "drawn arms do not move the rest of the body");
 
+			// A sleeve which could not be trimmed moves back along itself.
+			auto drawn_back = in;
+			drawn_back.pull = {5, 5};
+			animator pulled;
+			const auto joined_pose = pose;
+			check(pulled.update(r, drawn_back, pose), "a sleeve drawn back has a pose");
+			bool back = true;
+			for (unsigned side = 0; side < 2; ++side)
+			{
+				const auto away = scale(unit(sub(in.arms[side].elbow, in.arms[side].shoulder)), -5);
+				for (const int bone : {r.arms[side].root, r.arms[side].middle})
+					back &= apart(pose[bone].position, add(joined_pose[bone].position, away)) < .01f;
+				back &= apart(pose[r.arms[side].end].position, joined_pose[r.arms[side].end].position) < .01f;
+			}
+			check(back, "only the sleeve moves back, not the arm's direction or the hidden hand");
+
 			// One arm drawn, one far away or unusable.
 			const auto far_away = add(in.arms[0].shoulder, {0, 0, 40});
 			in.arms[0] = {true, far_away, add(far_away, {0, 0, 11})};

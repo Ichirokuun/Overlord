@@ -1,6 +1,7 @@
 #include <std_include.hpp>
 #include "first_person_mesh_size.hpp"
 #include "hands/pose_solver.hpp"
+#include "component/scene_surface_vertices.hpp"
 #include "game/assets.hpp"
 #include <utils/native_memory.hpp>
 #include <wrl/client.h>
@@ -61,38 +62,7 @@ namespace vr::gameplay::first_person_mesh_size
 			copy->source_view=original.vb0View;
 			copy->vertices.assign(original.verts0.packedVerts0, original.verts0.packedVerts0 + original.vertCount);
 			for (auto& vertex : copy->vertices) for (auto& coordinate : vertex.xyz) coordinate *= size;
-			D3D11_BUFFER_DESC descriptor{};
-			original.vb0->GetDesc(&descriptor);
-			const auto bytes = copy->vertices.size() * sizeof(game::GfxPackedVertex);
-			if (descriptor.ByteWidth < bytes) return nullptr;
-			D3D11_SHADER_RESOURCE_VIEW_DESC view{};
-			std::size_t offset{};
-			if (original.vb0View)
-			{
-				original.vb0View->GetDesc(&view);
-				if (view.Buffer.FirstElement)
-				{
-					// Raw skin streams address 32-bit words; structured streams use
-					// their declared stride. Keep a subview's original byte origin.
-					if (!descriptor.StructureByteStride && view.Format!=DXGI_FORMAT_R32_TYPELESS &&
-					    view.Format!=DXGI_FORMAT_R32_FLOAT && view.Format!=DXGI_FORMAT_R32_UINT && view.Format!=DXGI_FORMAT_R32_SINT) return nullptr;
-					const auto element=descriptor.StructureByteStride?descriptor.StructureByteStride:4u;
-					offset=std::size_t(view.Buffer.FirstElement)*element;
-					if (offset>descriptor.ByteWidth-bytes) return nullptr;
-				}
-			}
-			std::vector<std::byte> data(descriptor.ByteWidth);
-			std::memcpy(data.data()+offset, copy->vertices.data(), bytes);
-			descriptor.Usage = D3D11_USAGE_IMMUTABLE;
-			descriptor.CPUAccessFlags = 0;
-			D3D11_SUBRESOURCE_DATA initial{data.data(), 0, 0};
-			Microsoft::WRL::ComPtr<ID3D11Device> device;
-			original.vb0->GetDevice(&device);
-			if (FAILED(device->CreateBuffer(&descriptor, &initial, &copy->buffer))) return nullptr;
-			if (original.vb0View)
-			{
-				if (FAILED(device->CreateShaderResourceView(copy->buffer.Get(), &view, &copy->view))) return nullptr;
-			}
+			if (!scene_models::create_surface_vertices(original,copy->vertices,copy->buffer,copy->view)) return nullptr;
 			const std::lock_guard lock(mutex);
 			const auto [entry,inserted]=vertices.try_emplace(key,std::move(copy));
 			return entry->second;

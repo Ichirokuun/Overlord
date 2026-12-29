@@ -12,6 +12,7 @@ using vr::hand;
 #include "free_climb_tests.hpp"
 #include "ladder_tests.hpp"
 #include "player_body_tests.hpp"
+#include "sleeve_trim_tests.hpp"
 #include "component/vr/gameplay/hands/pose_math.hpp"
 #include <cstring>
 #include <iostream>
@@ -39,6 +40,7 @@ int main()
     free_climb_tests::run(check);
     ladder_tests::run(check);
 	player_body_tests::run(check);
+	sleeve_trim_tests::run(check);
 	{
 		vec left{}, right{};
 		const position_offsets small{.01f,.02f,.02f};

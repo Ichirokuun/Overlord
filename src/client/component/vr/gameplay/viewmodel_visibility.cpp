@@ -5,7 +5,9 @@
 #include "immutable_surface_cache.hpp"
 #include "skinned_part_visibility.hpp"
 #include "first_person_mesh_size.hpp"
+#include "sleeve_trim.hpp"
 #include "component/scene_surface_indices.hpp"
+#include "component/scene_surface_vertices.hpp"
 #include "component/scheduler_context.hpp"
 #include <utils/native_memory.hpp>
 #include "game/game.hpp"
@@ -52,15 +54,18 @@ namespace vr::gameplay::weapons::viewmodel_visibility
 			const game::XSurface* source{}; unsigned bone{};
 			unsigned second_bone{256};
 			bool subtree{};
+			std::array<float,2> sleeve_ends{}; // Only for a trimmed body.
 			game::XSurface original{}, surface{};
 			std::vector<std::uint16_t> indices;
+			std::vector<game::GfxPackedVertex> vertices;
 			Microsoft::WRL::ComPtr<ID3D11Buffer> index_buffer,vertex_buffer,blend_buffer;
 			Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> index_view,vertex_view,blend_view;
 		};
 		// No eviction: native asynchronous skin jobs and stereo draw packets may
 		// retain descriptors. Full cache rejects preparation, not in-flight work.
-		std::array<std::unique_ptr<skin_variant>,64> skin_variants{};
+		std::array<std::unique_ptr<skin_variant>,192> skin_variants{};
 		size_t skin_variant_count{};
+		std::array<float,2> active_sleeve_ends{}; // Of the latest trimmed body, under variants_mutex.
 		template<class T> bool read(const void* base, size_t offset, T& out) noexcept
 		{
 			return base && utils::native_memory::read_bytes(&out,
@@ -177,6 +182,7 @@ namespace vr::gameplay::weapons::viewmodel_visibility
 								if (!v.subtree && value.mode!=part_visibility::skinned_groups) continue;
 								const auto selected=[&](unsigned b){return b<256 && (value.bits[b/32]&(0x80000000u>>(b%32)));};
 								const bool root_selected=v.subtree ? value.omitted_arm_root==int(bone) || (value.mode==part_visibility::skinned_groups && selected(bone)) : selected(bone);
+								if (v.sleeve_ends!=std::array<float,2>{} && v.sleeve_ends!=active_sleeve_ends) continue;
 								if (v.source!=source || bone>=256 || !root_selected || (v.second_bone<256 && !selected(base+v.second_bone))) continue;
 								game::XSurface current{};
 								if (!read(source,0,current) || std::memcmp(&current,&v.original,sizeof(current))) continue;
@@ -288,6 +294,187 @@ namespace vr::gameplay::weapons::viewmodel_visibility
 		}
 		return found;
 	}
+	namespace
+	{
+		constexpr std::array<std::array<const char*,2>,2> sleeve_bones{{{"j_shoulder_le","j_elbow_le"},{"j_shoulder_ri","j_elbow_ri"}}};
+		// Both arms of a model in its bind pose, with the bones below each joint.
+		std::array<std::optional<sleeve_trim::arm>,2> sleeve_arms(const game::XModel& model)
+		{
+			std::array<std::optional<sleeve_trim::arm>,2> arms;
+			if (!model.numBones || !model.boneNames || !model.parentList || !model.numRootBones || !model.baseMat) return arms;
+			std::array<std::array<int,2>,2> joints{{{-1,-1},{-1,-1}}};
+			for (int i=0;i<model.numBones;++i)
+			{
+				game::scr_string_t id{}; if (!read(model.boneNames+i,0,id)) return arms;
+				const char* bone=game::SL_ConvertToString(id);
+				for (size_t side=0;side<2;++side) for (size_t j=0;j<2;++j)
+					if (bone && std::string_view(bone)==sleeve_bones[side][j]) joints[side][j]=i;
+			}
+			for (size_t side=0;side<2;++side)
+			{
+				if (joints[side][0]<0 || joints[side][1]<0) continue;
+				game::DObjAnimMat shoulder{},elbow{};
+				if (!read(model.baseMat+joints[side][0],0,shoulder) || !read(model.baseMat+joints[side][1],0,elbow)) continue;
+				auto arm=sleeve_trim::make_arm({shoulder.trans[0],shoulder.trans[1],shoulder.trans[2]},{elbow.trans[0],elbow.trans[1],elbow.trans[2]});
+				if (!arm) continue;
+				arm->upper[joints[side][0]]=arm->lower[joints[side][1]]=true;
+				bool valid=true;
+				for (int i=model.numRootBones;i<model.numBones;++i)
+				{
+					const int distance=model.parentList[i-model.numRootBones];
+					if (!distance || distance>i) { valid=false; break; }
+					arm->upper[i]=arm->upper[i] || arm->upper[i-distance];
+					arm->lower[i]=arm->lower[i] || arm->lower[i-distance];
+				}
+				if (valid) arms[side]=std::move(arm);
+			}
+			return arms;
+		}
+		struct skinned_data
+		{
+			std::vector<std::uint16_t> blends,indices;
+			std::vector<game::GfxPackedVertex> vertices;
+			std::vector<sleeve_trim::point> positions;
+		};
+		// Copies a skinned surface's streams; false for layouts the partition cannot follow.
+		bool read_skinned(const game::XSurface& s,skinned_data& out)
+		{
+			// Tension data is per vertex, and vertex order and count stay the same.
+			if (!(s.flags&game::SURF_FLAG_SKINNED) || (s.flags&~(7u|game::SURF_FLAG_TENSION)) || s.subdivLevelCount || s.subdiv ||
+				s.blendShapesCount || !s.vertCount || !s.triCount || !s.blendVerts || !s.triIndices || !s.verts0.packedVerts0) return false;
+			size_t words{};
+			for (size_t n=0;n<8;++n) { if (s.blendVertCounts[n]<0) return false; words+=s.blendVertCounts[n]*(2*n+1); }
+			if (words>65535*15) return false;
+			out.blends.resize(words);out.indices.resize(size_t(s.triCount)*3);out.vertices.resize(s.vertCount);
+			if (!utils::native_memory::read_bytes(out.blends.data(),s.blendVerts,words*2) ||
+				!utils::native_memory::read_bytes(out.indices.data(),s.triIndices,out.indices.size()*2) ||
+				!utils::native_memory::read_bytes(out.vertices.data(),s.verts0.packedVerts0,out.vertices.size()*sizeof(game::GfxPackedVertex))) return false;
+			out.positions.clear();
+			for (const auto& v:out.vertices) out.positions.push_back({v.xyz[0],v.xyz[1],v.xyz[2]});
+			return true;
+		}
+		void add_sleeves(const game::XModel* source,std::array<sleeve_trim::start,2>& starts,bool composites)
+		{
+			game::XModel model{};
+			if (!read(source,0,model)) return;
+			const auto arms=sleeve_arms(model);
+			const auto& info=model.lodInfo[0];
+			for (unsigned i=0;(arms[0] || arms[1]) && info.surfs && i<info.numsurfs && i<64;++i)
+			{
+				game::XSurface s{}; skinned_data data;
+				if (!read(info.surfs+i,0,s) || !read_skinned(s,data)) continue;
+				for (size_t side=0;side<2;++side)
+				{
+					if (!arms[side]) continue;
+					std::vector<float> weights(data.positions.size());
+					if (!sleeve_trim::visit_weights(s.blendVertCounts,data.blends,weights.size(),model.numBones,
+						[&](size_t v,unsigned bone,float weight) { if (arms[side]->upper[bone]) weights[v]+=weight; })) break;
+					for (size_t v=0;v<weights.size();++v) if (weights[v]>=.5f) starts[side].add(*arms[side],data.positions[v]);
+				}
+			}
+			for (unsigned i=0;composites && model.compositeModels && i<model.numCompositeModels && i<32;++i)
+			{
+				const game::XModel* part{};
+				if (read(model.compositeModels+i,0,part) && part) add_sleeves(part,starts,false);
+			}
+		}
+	}
+	std::array<std::optional<float>,2> sleeve_starts(game::XModel* hands)
+	{
+		std::array<sleeve_trim::start,2> starts;
+		if (hands) add_sleeves(hands,starts,true);
+		return {starts[0].closed(),starts[1].closed()};
+	}
+	trimmed_body prepare_trimmed_body(game::XModel* source,const std::array<std::optional<float>,2>& tracked_starts)
+	{
+		trimmed_body out; out.note="model data unavailable";
+		if (!ready(part_visibility::skinned_groups) || !scheduler::is_executing(scheduler::pipeline::main)) return out;
+		game::XModel model{};
+		if (!read(source,0,model) || model.numLods<1 || model.numLods>6) return out;
+		const auto found=sleeve_arms(model);
+		if (!found[0] || !found[1]) return out;
+		std::array<sleeve_trim::arm,2> arms{*found[0],*found[1]};
+		int marker=-1; // Left elbow: identifies the trimmed surfaces of this body.
+		for (size_t side=0;side<2;++side)
+		{
+			arms[side].end=out.ends[side]=sleeve_trim::body_end(tracked_starts[side],arms[side].length);
+			for (int b=0;b<model.numBones;++b)
+			{
+				if (!arms[side].lower[b]) continue;
+				if (marker<0) marker=b;
+				out.mask[b/32]|=0x80000000u>>(b%32); // Also hides rigid gear on the forearms.
+			}
+		}
+		if (marker<0) return out;
+		out.note.clear();
+		bool sleeve_left{};
+		{ const std::lock_guard lock(variants_mutex); active_sleeve_ends=out.ends; }
+		for (int lod=0;lod<model.numLods;++lod)
+		{
+			const auto& info=model.lodInfo[lod];
+			if (!lod && (!info.surfs || !info.numsurfs || info.numsurfs>64)) { sleeve_left=true; out.note=std::format("{} surfaces",info.numsurfs); }
+			for (unsigned i=0;info.surfs && i<info.numsurfs && i<64;++i)
+			{
+				const auto* src=info.surfs+i; game::XSurface s{};
+				if (!read(src,0,s)) { out.ready=false; out.note="surface unavailable"; return out; }
+				bool touches{},sleeve{};
+				for (int b=0;b<model.numBones;++b)
+				{
+					if (!(static_cast<unsigned>(s.partBits[b/32])&(0x80000000u>>(b%32)))) continue;
+					for (const auto& arm:arms) { touches|=arm.upper[b]; sleeve|=arm.upper[b] && !arm.lower[b]; }
+				}
+				if (!touches || !(s.flags&game::SURF_FLAG_SKINNED)) continue;
+				const auto keep=[&](const char* why)
+				{ sleeve_left|=sleeve && !lod; if (out.note.empty()) out.note=std::format("lod {} surface {}: {}, flags {:#x}",lod,i,why,unsigned(s.flags)); };
+				{
+					const std::lock_guard lock(variants_mutex);
+					bool cached{};
+					for (size_t n=0;n<skin_variant_count && !cached;++n)
+						cached=skin_variants[n]->source==src && skin_variants[n]->sleeve_ends==out.ends && !std::memcmp(&skin_variants[n]->original,&s,sizeof(s));
+					if (cached) { out.ready=true; continue; }
+					if (skin_variant_count==skin_variants.size()) { keep("too many trimmed surfaces"); continue; }
+				}
+				skinned_data data;
+				if (!s.vb0 || !s.indexBuffer || !read_skinned(s,data)) { keep("unsupported"); continue; }
+				auto trimmed=sleeve_trim::trim(arms,s.blendVertCounts,data.blends,data.indices,model.numBones,data.positions);
+				if (!trimmed.valid) { keep("unsupported weights"); continue; }
+				if (!trimmed.removed && !trimmed.moved) continue;
+				if (trimmed.triangles.empty()) trimmed.triangles={0,0,0}; // Native counts stay legal.
+				auto v=std::make_unique<skin_variant>(); v->source=src;v->bone=unsigned(marker);v->subtree=true;v->sleeve_ends=out.ends;v->original=v->surface=s;
+				v->indices=std::move(trimmed.triangles);
+				Microsoft::WRL::ComPtr<ID3D11Device> device; s.vb0->GetDevice(&device);
+				if (!scene_models::create_surface_indices(device.Get(),s.indexBufferView,std::as_bytes(std::span(v->indices)),v->index_buffer,v->index_view)) { keep("no index buffer"); continue; }
+				v->vertex_buffer=s.vb0;v->vertex_view=s.vb0View;v->blend_buffer=s.blendVertsBuffer;v->blend_view=s.blendVertsView;
+				if (trimmed.moved)
+				{
+					for (size_t n=0;n<data.vertices.size();++n) std::copy(data.positions[n].begin(),data.positions[n].end(),data.vertices[n].xyz);
+					v->vertices=std::move(data.vertices);
+					Microsoft::WRL::ComPtr<ID3D11Buffer> buffer; Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> view;
+					// Without the moved corners the cuff is only less even.
+					if (scene_models::create_surface_vertices(s,v->vertices,buffer,view))
+					{
+						v->vertex_buffer=std::move(buffer);v->vertex_view=std::move(view);
+						v->surface.verts0.packedVerts0=v->vertices.data();
+						v->surface.vb0=v->vertex_buffer.Get();v->surface.vb0View=v->vertex_view.Get();
+					}
+				}
+				v->surface.triCount=static_cast<unsigned short>(v->indices.size()/3);
+				v->surface.triIndices=v->surface.triIndices2=reinterpret_cast<game::Face*>(v->indices.data());
+				v->surface.indexBuffer=v->index_buffer.Get();v->surface.indexBufferView=v->index_view.Get();
+				const std::lock_guard lock(variants_mutex);
+				if (skin_variant_count==skin_variants.size()) { keep("too many trimmed surfaces"); continue; }
+				skin_variants[skin_variant_count++]=std::move(v);
+				out.ready=true;
+			}
+		}
+		if (sleeve_left)
+		{
+			out.ready=false;
+			for (size_t side=0;side<2;++side) out.pull[side]=arms[side].length-arms[side].end;
+		}
+		out.complete=out.ready && out.note.empty();
+		return out;
+	}
 	bool ready(part_visibility mode) noexcept
 	{ return alive.load() && hidden_ready.load() && (mode==part_visibility::surface || rigid_ready.load()) &&
 		(mode!=part_visibility::skinned_groups || skin_ready.load()); }
@@ -316,7 +503,7 @@ namespace vr::gameplay::weapons::viewmodel_visibility
 				const std::lock_guard lock(variants_mutex);
 			variants.clear();
 				for (auto& v:skin_variants) v.reset();
-				skin_variant_count=0;
+				skin_variant_count=0;active_sleeve_ends={};
 				first_person_mesh_size::clear_after_drain();
 			});
 			constexpr std::uint8_t getter[]{0x0f,0x10,0x81,0xb8,0x00,0x00,0x00,0x0f,0x11,0x02};

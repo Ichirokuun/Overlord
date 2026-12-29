@@ -4,12 +4,15 @@
 #include "weapon_holding.hpp"
 #include "weapon_carry.hpp"
 
+namespace game { struct XModel; }
+
 namespace vr::gameplay::hands::empty_native
 {
 	// An independently owned, hands-only native DObj. No inventory token or
 	// weapon animation tree is manufactured for empty-hand presentation.
 	// Name of the current character's native hand model; empty outside a level.
 	std::string character_name();
+	game::XModel* character_hands(); // That model; main thread only.
 	std::string shadow_report();
 	bool owns(const void* object) noexcept;
 	std::uint64_t resource_generation() noexcept;

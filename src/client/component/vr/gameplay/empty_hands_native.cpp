@@ -492,6 +492,10 @@ namespace vr::gameplay::hands::empty_native
 		if (!installed || !game::CL_IsCgameInitialized()) return {};
 		return std::string(selected_character());
 	}
+	game::XModel* character_hands()
+	{
+		return installed && game::CL_IsCgameInitialized() ? character_model() : nullptr;
+	}
 	std::string shadow_report()
 	{
 		std::string out;

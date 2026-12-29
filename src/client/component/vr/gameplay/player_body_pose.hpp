@@ -173,6 +173,7 @@ namespace vr::gameplay::player_body
 		float back_meters{.12f};
 		float dt{};
 		std::array<drawn_arm, 2> arms{}; // left, right
+		std::array<float, 2> pull{};     // Draws a sleeve which could not be trimmed back into the torso.
 	};
 	struct placed_foot { vec position{}; float yaw{}, lift{}, pitch{}; }; // position is on the floor
 
@@ -439,11 +440,13 @@ namespace vr::gameplay::player_body
 				// never pull the sleeve far out of the torso.
 				auto gap = sub(transform_point(local, in.arms[side].shoulder), joint);
 				if (const float most = .25f * in.units_per_meter; length(gap) > most) gap = scale(unit(gap), most);
-				const auto shoulder = add(joint, gap), reach = sub(elbow, shoulder);
+				auto shoulder = add(joint, gap);
+				const auto reach = sub(elbow, shoulder);
 				const float bone = length(sub(at(arm.middle), at(arm.root)));
 				if (length(reach) > 1)
 				{
 					const auto upper = unit(reach);
+					shoulder = sub(shoulder, scale(upper, in.pull[side]));
 					const auto swing = from_to(sub(pose[arm.middle].position, joint), upper);
 					detail::carry(r, arm.root, {shoulder, normalize(multiply(swing, pose[arm.root].rotation))}, pose);
 					const auto now = sub(pose[arm.end].position, pose[arm.middle].position);
