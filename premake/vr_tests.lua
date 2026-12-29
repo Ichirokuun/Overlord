@@ -62,6 +62,8 @@ return function()
 		"./src/client/component/vr/openxr_layer_policy.hpp",
 		"./src/client/component/vr/openxr_d3d11.cpp",
 		"./src/client/component/vr/openxr_d3d11.hpp",
+		"./src/client/component/vr/openxr_vulkan.cpp",
+		"./src/client/component/vr/openxr_vulkan.hpp",
 		"./src/client/component/vr/openxr_runtime.cpp",
 		"./src/client/component/vr/openxr_input.cpp",
 		"./src/client/component/vr/steamvr_controller_reference.cpp",
@@ -114,6 +116,7 @@ return function()
 		defines {"OPENVR_BUILD_STATIC"}
 		json.import()
 		gsl.import()
+		vulkan_headers.import()
 		links {"openvr_api", "d3d11", "dxgi"}
 		targetdir ("%{wks.location}/bin/%{cfg.platform}/%{cfg.buildcfg}/vr-tests/" .. output_directory)
 	end
