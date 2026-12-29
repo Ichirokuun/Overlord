@@ -32,7 +32,7 @@ namespace vr::gameplay::melee::native
 		{
 			if (kind!=tool::knife || number<=0 || number>=3998) return false;
 			const auto* map=game::Dvar_FindVar("mapname");
-			if (!map || !map->current.string || std::string_view(map->current.string)!="trainer") return false;
+			if (!map || !map->current.string || !trainer::target_course(map->current.string)) return false;
 			const auto* e=&game::g_entities[number];
 			if (!read<std::uint8_t>(e,0xbc) || !read<std::uint8_t>(e,0x149) || !e->script_classname) return false;
 			const auto* classname=game::SL_ConvertToString(e->script_classname);

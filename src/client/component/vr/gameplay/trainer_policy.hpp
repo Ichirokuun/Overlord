@@ -22,10 +22,14 @@ namespace vr::gameplay::trainer
 		// Empty hands must not satisfy the script's "current != pistol" test.
 		return newest ? newest->id.weapon : previous;
 	}
+	// The Spec Ops mission runs maps/trainer::main on the same course, with the
+	// same targets and listener, but under its own map name.
+	inline constexpr bool target_course(std::string_view map) noexcept
+	{return map=="trainer" || map=="so_killspree_trainer";}
 	inline bool knife_target(std::string_view map,std::string_view classname,
 		std::string_view noteworthy,bool damageable,melee::tool tool) noexcept
 	{
-		return map=="trainer" && classname=="script_model" && damageable && tool==melee::tool::knife &&
+		return target_course(map) && classname=="script_model" && damageable && tool==melee::tool::knife &&
 			(noteworthy=="target_enemy" || noteworthy=="target_friendly");
 	}
 }

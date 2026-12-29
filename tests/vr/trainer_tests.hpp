@@ -53,6 +53,14 @@ namespace trainer_tests
 			for (const auto kind:{melee::tool::fist,melee::tool::firearm,melee::tool::shield})
 				check(!trainer::knife_target("trainer","script_model",label,true,kind),"the knife lesson cannot be passed with blunt physical strikes");
 		}
+		check(trainer::target_course("trainer") && trainer::target_course("so_killspree_trainer") &&
+			trainer::knife_target("so_killspree_trainer","script_model","target_enemy",true,melee::tool::knife) &&
+			trainer::knife_target("so_killspree_trainer","script_model","target_friendly",true,melee::tool::knife) &&
+			!trainer::knife_target("so_killspree_trainer","script_model","target_enemy",true,melee::tool::fist) &&
+			!trainer::knife_target("so_killspree_trainer","script_model","target_enemy",false,melee::tool::knife),
+			"the Spec Ops course shares the campaign's targets and knife rules");
+		check(!trainer::target_course("") && !trainer::target_course("so_killspree_favela") && !trainer::target_course("so_killspree_trainer2"),
+			"other Spec Ops missions have no training targets");
 		check(!trainer::knife_target("estate","script_model","target_enemy",true,melee::tool::knife) &&
 			!trainer::knife_target("trainer","script_origin","target_enemy",true,melee::tool::knife) &&
 			!trainer::knife_target("trainer","script_model","target_enemy_extra",true,melee::tool::knife),

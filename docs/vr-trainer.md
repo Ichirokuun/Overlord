@@ -66,7 +66,8 @@ exposed rigid mesh points at both native admission and final VR visibility.
 
 The physical melee trace additionally admits damage-enabled `script_model`
 entities with `script_noteworthy` equal to `target_enemy` or `target_friendly`,
-only in `trainer` and only for knife strikes. These are the native visible
+only in `trainer` and the Spec Ops mission `so_killspree_trainer`, which runs
+`maps/trainer::main` on the same course, and only for knife strikes. These are the native visible
 targets; the hidden aim-assistance entity and linked base are not substitute
 targets. Script models need not have positive actor health.
 
