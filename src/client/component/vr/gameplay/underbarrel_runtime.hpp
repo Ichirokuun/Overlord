@@ -92,6 +92,13 @@ namespace vr::gameplay::weapons::underbarrel
 	{
 		return valid_hand(module.owner.rear) ? hand(1 - int(module.owner.rear)) : module.owner.support;
 	}
+	// Nothing may move or fire while input is stale. can_retain_module_grip then
+	// checks the same physical press before the grip continues.
+	inline bool survives_stall(const presentation& module) noexcept
+	{
+		return module.active && !module.fault && module.owns_support && module.grip != lease::none &&
+		       !module.ammo.held;
+	}
 	// Releasing only the host control grip does not release the module hand.
 	// Retain the original physical Grip press, never a fresh/reconnected press.
 	inline bool can_retain_module_grip(const presentation& module,
@@ -216,7 +223,8 @@ namespace vr::gameplay::weapons::underbarrel
 	                              const hands::anchor&,
 	                              hand,
 	                              bool retaining = false) noexcept;
-	void suspend()noexcept;
+	// After a stalled frame alone, a hand holding the module keeps its grip.
+	void suspend(bool stalled=false)noexcept;
 	bool blocks_native(const void* ps)noexcept;
 	bool prepare_carry_release(const hold&,
 	                           unsigned released_hands,

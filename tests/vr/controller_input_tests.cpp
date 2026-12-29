@@ -189,7 +189,7 @@ int main()
 	(void)smooth.consume(input, true, 0.2f, {}, later);
 	input.turn = {1, 0};
 	input.sampled_at = now + std::chrono::seconds(1);
-	check(!smooth.consume(input, true, 0.2f, {}, input.sampled_at).active,
+	check(smooth.consume(input, true, 0.2f, {}, input.sampled_at).yaw_delta == 0,
 		"long command gap cannot catch up rotation");
 	input.turn = {};
 	(void)smooth.consume(input, true, 0.2f, {}, input.sampled_at);

@@ -46,8 +46,8 @@ namespace vr::controller_input
 			const bool active = value.active && std::isfinite(value.value) &&
 				std::isfinite(policy.press) && std::isfinite(policy.release) &&
 				policy.release >= 0 && policy.release <= policy.press && policy.press <= 1;
-			if (!active || !active_ || policy != policy_ || now < at_ ||
-				now - at_ > std::chrono::milliseconds(150))
+			// Time alone does not open a held grip: loading can stall a frame.
+			if (!active || !active_ || policy != policy_ || now < at_)
 				down_ = false;
 			if (active)
 			{

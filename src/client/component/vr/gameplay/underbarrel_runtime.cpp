@@ -65,6 +65,7 @@ namespace vr::gameplay::weapons::underbarrel
 			controller_input::consumer_continuity continuity;
 			std::uint64_t input_continuity{};
 			controller_input::digital_action acquired_grip{};
+			bool stalled{}; // Prove the grip again before anything continues.
 		};
 		instance_cache<record,143> records;const void* player{};std::uint64_t timeline{};int command_time{};
 		std::uint64_t shots{},commits{},rejected{};const char* reason{"waiting for supported assembly"};
@@ -171,17 +172,18 @@ namespace vr::gameplay::weapons::underbarrel
 			const bool control_changed = module.rear_revision != owner.rear_revision;
 			const bool assembly_changed = module.assembly != contact.assembly;
 			const bool tracking_changed = module.view.reference != input.reference_generation;
-			const bool discontinuity = module.continuity.update(input, now);
+			const bool stalled = std::exchange(module.stalled, false);
+			const bool discontinuity = module.continuity.update(input, now) || stalled;
 			const bool older_input = input.sequence < module.sequence;
 			if (!control_changed && !assembly_changed && !tracking_changed && !discontinuity && !older_input)
 				return true;
 
-			const bool retain_grip = control_changed && !assembly_changed && !tracking_changed &&
-			                         !discontinuity && !older_input &&
+			// The acquired press proves that the hand held on across a stalled frame.
+			const bool retain_grip = !assembly_changed && !tracking_changed && !older_input &&
 			                         can_retain_module_grip(module.view, owner, input, module.acquired_grip);
 			if (retain_grip)
 			{
-				// A control-hand transition is neither a stroke nor a module Trigger edge.
+				// Neither a control-hand transition nor a stall is a stroke or a Trigger edge.
 				rebase_stroke(module, contact);
 				module.sequence = input.sequence;
 			}
@@ -215,9 +217,8 @@ namespace vr::gameplay::weapons::underbarrel
 			const bool scene_current = weapon && weapon->authored && weapon->assembly == module.assembly &&
 			                           weapon->sequence == input.sequence &&
 			                           weapon->reference == input.reference_generation;
-			const bool discontinuity = module.continuity.update(input, now);
-			const bool input_current =
-			    fresh(input.sampled_at, now) && !discontinuity && input.sequence >= module.sequence;
+			(void)module.continuity.update(input, now);
+			const bool input_current = fresh(input.sampled_at, now) && input.sequence >= module.sequence;
 			if (!scene_current || !input_current ||
 			    !can_retain_module_grip(module.view, owner, input, module.acquired_grip))
 			{
@@ -726,8 +727,16 @@ namespace vr::gameplay::weapons::underbarrel
 		muzzle = part->muzzle;
 		return true;
 	}
-	void suspend()noexcept
-	{if(!scheduler::is_executing(scheduler::pipeline::server))return;for(auto& e:records.entries())if(e.id)interrupt(e.value);}
+	void suspend(bool stalled)noexcept
+	{
+		if(!scheduler::is_executing(scheduler::pipeline::server))return;
+		for(auto& e:records.entries())
+		{
+			if(!e.id)continue;
+			if(stalled && survives_stall(e.value.view))e.value.stalled=true;
+			else interrupt(e.value);
+		}
+	}
 	bool prepare_carry_release(const hold& owner,
 	                           unsigned released_hands,
 	                           const controller_input::frame& input) noexcept

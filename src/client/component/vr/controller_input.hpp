@@ -22,13 +22,14 @@ namespace vr::controller_input
 
 	// Runtime-only history: coalesce short taps between command reads without an
 	// unbounded event queue. Generation prevents replay across lost input/focus.
+	// A button held on both sides of a stalled frame (loading) was never lost.
 	class digital_sampler
 	{
 	public:
 		digital_action sample(bool active, bool down, clock::time_point now) noexcept
 		{
 			if (active && (!value_.active || now < last_time_ ||
-				now - last_time_ > std::chrono::milliseconds(150)))
+				(!value_.down && now - last_time_ > std::chrono::milliseconds(150))))
 			{
 				++value_.generation;
 				value_.down = false;
@@ -99,6 +100,7 @@ namespace vr::controller_input
 		bool orientation_settling{}; // Position or angle calibration changed; fence physical motion history.
 		std::array<float,3> position_offsets_meters{}; // inward, back, up in the selected grip frame.
 		std::uint64_t continuity_generation{}; // Producer continuity, independent of game simulation cadence.
+		std::uint64_t retention_generation{}; // Ownership/tracking lifetime; a sampling delay alone does not end it.
 		input_observation source{}; // Diagnostic provenance only; never grants gameplay admission.
 	};
 	// Same publication, with precision admission applied to each hand. Keep
@@ -121,16 +123,21 @@ namespace vr::controller_input
 			generation_=input.continuity_generation;at_=now;seen_=true;return changed;
 		}
 	};
-	inline bool producer_discontinuity(const frame& before,const frame& after) noexcept
+	inline bool producer_retention_discontinuity(const frame& before,const frame& after) noexcept
 	{
 		if(after.pose_pipeline!=before.pose_pipeline || after.pose_reference_generation!=before.pose_reference_generation ||
 			after.sequence<before.sequence || after.reference_generation!=before.reference_generation ||
 			after.focused!=before.focused || after.orientation_settling!=before.orientation_settling ||
-			after.sampled_at<before.sampled_at || (before.sequence && after.sampled_at-before.sampled_at>std::chrono::milliseconds(150)))return true;
+			after.sampled_at<before.sampled_at)return true;
 		for(unsigned h=0;h<2;++h)
 			if(after.grip[h].valid!=before.grip[h].valid || after.aim[h].valid!=before.aim[h].valid ||
 				after.grip[h].quality!=before.grip[h].quality || after.aim[h].quality!=before.aim[h].quality)return true;
 		return false;
+	}
+	inline bool producer_discontinuity(const frame& before,const frame& after) noexcept
+	{
+		return producer_retention_discontinuity(before,after) ||
+			(before.sequence && after.sampled_at-before.sampled_at>std::chrono::milliseconds(150));
 	}
 
 	void publish(const frame& value) noexcept;

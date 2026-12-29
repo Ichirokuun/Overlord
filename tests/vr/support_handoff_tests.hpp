@@ -119,6 +119,15 @@ namespace support_handoff_tests
 					      "releasing the module hand or both hands still prepares interruption and escrow cleanup");
 					if (!keep_module)
 						v.grip = module::lease::none;
+					check(module::survives_stall(v), "a held module grip survives a stalled frame");
+					{
+						auto open = v, loading = v, faulty = v;
+						open.grip = module::lease::none;
+						loading.ammo.held = 1;
+						faulty.fault = true;
+						check(!module::survives_stall(open) && !module::survives_stall(loading) && !module::survives_stall(faulty),
+						      "an open hand, a held round or a fault ends with the stall");
+					}
 					const auto released = inventory.release(id,
 					                                        release_control,
 					                                        w::carry::location::absent,

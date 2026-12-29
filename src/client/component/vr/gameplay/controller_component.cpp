@@ -354,8 +354,9 @@ namespace vr::controllers
 			const auto now = controller_input::clock::now();
 			if (now - last_command > std::chrono::milliseconds(150))
 			{
+				// Walking decides itself whether this was only a stalled frame.
 				if (local_client==0) gameplay::interaction::command(controller_input::latest_interaction(),false,now);
-				locomotion.reset();driving_locomotion.reset();
+				driving_locomotion.reset();
 				buttons.reset();
 				stance.reset();
 				story_actions.reset();

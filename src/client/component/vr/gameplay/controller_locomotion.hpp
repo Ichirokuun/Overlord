@@ -38,9 +38,9 @@ namespace vr::controller_input
 				return std::isfinite(axis[0]) && std::isfinite(axis[1]) &&
 					std::abs(axis[0]) <= 1.01f && std::abs(axis[1]) <= 1.01f;
 			};
+			constexpr auto stall = std::chrono::milliseconds(150);
 			if (!gameplay || !input.focused || !input.move_active || !input.turn_active ||
 				input.sequence == 0 || input.sampled_at > now ||
-				now - input.sampled_at > std::chrono::milliseconds(150) ||
 				!finite_axis(input.move) || !finite_axis(input.turn) ||
 				!std::isfinite(deadzone) || deadzone < 0.05f || deadzone > 0.5f ||
 				!std::isfinite(turning.snap_degrees) || turning.snap_degrees < 5.0f || turning.snap_degrees > 90.0f ||
@@ -52,15 +52,21 @@ namespace vr::controller_input
 				reset();
 				return result;
 			}
+			// Loading can stall a frame. Old input moves nothing, but the held stick
+			// continues with the next fresh sample instead of requiring neutral.
+			if (now - input.sampled_at > stall) return result;
 			if (generation_ != input.reference_generation || input.sequence < sequence_ ||
 				mode_ != turning.mode || (armed_ && (now < last_consumed_ ||
-					now - last_consumed_ > std::chrono::milliseconds(150))))
+					// Focus, tracking or gameplay was lost meanwhile: not only a stall.
+					(now - last_consumed_ > stall && retention_ != input.retention_generation))))
 			{
 				reset();
 				generation_ = input.reference_generation;
 			}
+			retention_ = input.retention_generation;
 			mode_ = turning.mode;
-			const auto elapsed = armed_ ? std::clamp(std::chrono::duration<float>(now - last_consumed_).count(),
+			// The stall itself never turns the view.
+			const auto elapsed = armed_ && now - last_consumed_ <= stall ? std::clamp(std::chrono::duration<float>(now - last_consumed_).count(),
 				0.0f, 0.05f) : 0.0f;
 			last_consumed_ = now;
 			sequence_ = input.sequence;
@@ -113,7 +119,7 @@ namespace vr::controller_input
 		bool armed_{};
 		bool turn_latched_{};
 		std::uint64_t sequence_{};
-		std::uint64_t generation_{};
+		std::uint64_t generation_{}, retention_{};
 		turn_mode mode_{turn_mode::smooth};
 		clock::time_point last_consumed_{};
 	};

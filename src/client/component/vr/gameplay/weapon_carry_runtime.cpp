@@ -723,9 +723,10 @@ namespace vr::gameplay::weapons::carry
 			const auto input = controller_input::latest_interaction();
 			head_pose_bridge::spatial_frame body;
 			const auto* paused = game::Dvar_FindVar("cl_paused");
-			const bool gameplay = input.focused && !input.orientation_settling && head.pose_available &&
-			                      !head.recenter_pending && *game::keyCatchers == 0 && paused &&
-			                      !paused->current.integer && head_pose_bridge::get_spatial_frame(body) &&
+			const bool playing = input.focused && !input.orientation_settling && head.pose_available &&
+			                     !head.recenter_pending && *game::keyCatchers == 0 && paused &&
+			                     !paused->current.integer;
+			const bool gameplay = playing && head_pose_bridge::get_spatial_frame(body) &&
 			                      body.generation == input.reference_generation && now >= body.captured_at &&
 			                      now - body.captured_at <= 150ms;
 			if (!gameplay || now < input.sampled_at || now - input.sampled_at > 150ms)
@@ -735,7 +736,7 @@ namespace vr::gameplay::weapons::carry
 				edges.consume(input, false, now);
 				interaction::suspend();
 				heartbeat::suspend();
-				underbarrel::suspend();
+				underbarrel::suspend(playing); // Only old samples: a stalled frame.
 				equipment::suspend();
 				return;
 			}
