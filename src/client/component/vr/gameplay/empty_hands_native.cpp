@@ -272,9 +272,10 @@ namespace vr::gameplay::hands::empty_native
 			value.weapon_hidden=weapons::combine_part_masks(value.initial_hidden,hidden);
 			return true;
 		}
-		// Hands and held weapons cast lamp shadows only as ordinary world objects,
-		// like stowed weapons and the visible body. vr_handShadowRoute: 1 world object,
-		// 2 first-person submission with world flags, 0 native first-person object.
+		// Hands and held weapons cast shadows only without the first-person flags and
+		// scene numbers. vr_handShadowRoute: 2 (default) keeps the first-person
+		// submission, 1 uses the world submission, 0 is the native object. Equipment held
+		// in a hand is placed from that hand's submitted pose and disappears on route 1.
 		void submit_held(object_storage& value,pose_storage& placement,vr::hand holder,const vec& head)
 		{
 			const int route=first_person_shadow::hand_route();

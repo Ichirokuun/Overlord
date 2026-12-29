@@ -65,8 +65,8 @@ namespace vr::gameplay::first_person_shadow
 		{
 			enabled = dvars::register_bool(settings::first_person_shadows.name, settings::first_person_shadows.default_value,
 				game::DVAR_FLAG_SAVED, "Let the hands and held weapons cast shadows in VR");
-			route = dvars::register_int("vr_handShadowRoute", 1, 0, 2, game::DVAR_FLAG_NONE,
-				"Diagnostic: how hands and held weapons are drawn while they cast shadows. 1 world object, 2 mixed, 0 first person");
+			route = dvars::register_int("vr_handShadowRoute", 2, 0, 2, game::DVAR_FLAG_NONE,
+				"Diagnostic: how hands and held weapons are drawn while they cast shadows. 2 normal, 1 world object (hides held equipment), 0 first person");
 			for (std::size_t i = 0; i < sites.size(); ++i)
 			{
 				std::array<std::uint8_t, window> code{};

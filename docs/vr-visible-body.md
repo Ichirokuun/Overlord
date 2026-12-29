@@ -68,11 +68,12 @@ weapons, for lamps in range. The table's order is inferred from older games on t
 and its size from public H2 asset tools; the body's lamp shadow in the game confirms it.
 
 Links alone did not give the hands and held weapons a lamp shadow. While hand shadows
-are on, they are therefore submitted like the body and stowed weapons: through
-`R_AddDObjToScene` as world objects 4012 (left or both empty) and 4013 (right), without
-the first-person flags. The exact native check which stopped them is not identified.
-`vr_handShadowRoute` compares routes without a restart and is not saved: `1` world
-object (default), `2` first-person submission with world flags, `0` the native route.
+are on, they are therefore submitted as world objects 4012 (left or both empty) and
+4013 (right), without the first-person flags. The exact native check which stopped them
+is not identified. `vr_handShadowRoute` compares routes without a restart and is not
+saved: `2` (default) keeps the first-person submission, `1` uses `R_AddDObjToScene`,
+`0` is the native object without shadows. On route `1`, equipment held in a hand
+(knife, grenades, claymore) disappears.
 
 `vr_body_status` reports the route and reached lamps. It saves the shadow materials of
 the hands and weapons and the native scene/shadow code to `minidumps/overlord-body.txt`.
@@ -94,7 +95,7 @@ planting at four speeds and three directions, turning, teleport, jumping, invali
 input, model choice and mask lookup.
 
 Seen in the game: the body, including one from a character mod, and its lamp shadow.
-The world-object route for hands and weapons has **not** been run in the game.
+Hands and held weapons cast shadows there too; held equipment stays visible on route 2.
 Check in the headset: which levels find a model; torso position when looking down,
 including chest equipment; walking, strafing, sprinting, stairs, crouch and prone;
 shadows from sun and lamps with no flicker on hands or weapons; vehicles, ladders,
