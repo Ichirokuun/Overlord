@@ -81,6 +81,22 @@ namespace vr::gameplay::player_body
 		return first_person || friendly ? score : 0;
 	}
 
+	// The head for a soldier's shadow. Squad members' heads share the outfit words
+	// of the hand model. Any friendly head is better than none.
+	inline int native_head_score(std::string_view hands, std::string_view model) noexcept
+	{
+		const auto has = [](std::string_view text, std::string_view part) { return text.find(part) != text.npos; };
+		if (model.starts_with("h2_")) model.remove_prefix(3);
+		if (!model.starts_with("head_")) return 0;
+		for (const auto word : {"injured", "wet", "blood", "dead", "gib", "shadow", "complete", "lowpoly", "_lod", "dog", "burn", "corpse",
+			"opfor", "airborne", "russian", "militia", "spetsnaz", "civ", "prisoner", "arab", "makarov", "shepherd"})
+			if (has(model, word)) return 0;
+		int score = 1;
+		for (const auto word : {"us_army", "tf141", "arctic", "udt", "seal", "marine", "ranger", "desert", "forest", "airport"})
+			if (has(model, word)) score += has(hands, word) ? 40 : 10;
+		return score;
+	}
+
 	// Native shadow views reject objects flagged as first-person (bit 24) or as
 	// not casting (bit 6). Find that 32-bit operand near a reviewed instruction.
 	// Ambiguous or missing bytes are left alone.

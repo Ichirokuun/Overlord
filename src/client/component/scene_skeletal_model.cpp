@@ -65,7 +65,7 @@ namespace scene_models
 	}
 	bool skeletal_model::create(game::XModel* model,pose_provider provider,pose_observer observer)
 	{
-		if(data_ || !skeleton_hook_ready || !scheduler::is_executing(scheduler::pipeline::main) || !native_ready() || !model || !model->numBones || !model->baseMat || model->numRootBones!=1)return false;
+		if(data_ || !skeleton_hook_ready || !scheduler::is_executing(scheduler::pipeline::main) || !native_ready() || !model || !model->numBones || !model->baseMat || !model->numRootBones || model->numRootBones>model->numBones)return false;
 		const std::lock_guard lock(registry_mutex);
 		const auto free=std::find(registry.begin(),registry.end(),nullptr);if(free==registry.end())return false;
 		auto next=std::make_unique<storage>();next->count=model->numBones;next->slot=unsigned(free-registry.begin());next->provider=provider;next->observer=observer;
@@ -122,6 +122,7 @@ namespace scene_models
 		}
 	}
 	unsigned skeletal_model::scene_object() const noexcept {return data_ && data_->created?scene_begin+data_->slot:0;}
+	const void* skeletal_model::object_ptr() const noexcept {return data_?data_->object.data():nullptr;}
 	bool skeletal_model::submit(std::span<const game::DObjAnimMat> bones,unsigned flags,float model_scale,
 		const std::array<float,3>* lighting_origin)
 	{

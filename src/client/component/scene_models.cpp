@@ -1,6 +1,8 @@
 #include <std_include.hpp>
 #include "scene_models.hpp"
 #include "scene_model_culling.hpp"
+#include "scene_dobj_visibility.hpp"
+#include "scene_skeletal_model.hpp"
 #include "scene_model_identity.hpp"
 #include "scene_model_identity_bridge.hpp"
 #include "scheduler_context.hpp"
@@ -10,7 +12,9 @@
 #include "loader/component_loader.hpp"
 #include <utils/hook.hpp>
 #include <utils/hook_validation.hpp>
+#include <utils/native_memory.hpp>
 #include <utils/startup_callbacks.hpp>
+#include <mutex>
 
 namespace scene_models
 {
@@ -47,6 +51,43 @@ namespace scene_models
 		std::atomic<build_observer> build_observations{};
 		std::atomic<scene_observer> scene_observations{};
 		std::atomic_uint64_t scene_observation_sequence{};
+		utils::startup_callbacks<visibility_callback> shadow_only_consumers;
+		std::vector<std::uintptr_t> table_candidates; // Fixed after startup.
+		std::atomic<std::byte*> scene_objects{}; // The confirmed table.
+		std::atomic<const char*> table_state{"not found in the game's code"};
+		void find_scene_objects()
+		{
+			constexpr std::uintptr_t image=0x140000000,data_begin=0x140C00000,data_end=0x160000000;
+			const auto references=[&](std::uintptr_t begin,std::uintptr_t end) {
+				std::vector<std::uint8_t> code(end-begin);
+				if(!utils::native_memory::read_bytes(code.data(),reinterpret_cast<const void*>(begin),code.size()))code.clear();
+				return dobj_visibility::referenced_data(code,begin,image,data_begin,data_end);
+			};
+			// The preparation job hooked below, and R_AddDObjToScene.
+			table_candidates=dobj_visibility::table_candidates(references(0x140723380,0x140723D00),references(0x140775C40,0x140776400));
+			if(!table_candidates.empty())table_state="waiting for a visible body";
+		}
+		// Runs on native preparation jobs. The visible body proves the table.
+		void confirm_scene_objects()
+		{
+			static std::mutex busy;
+			static std::chrono::steady_clock::time_point next{};
+			static std::array<std::byte,dobj_visibility::table_size> copy;
+			const std::unique_lock lock(busy,std::try_to_lock);
+			const auto now=std::chrono::steady_clock::now();
+			if(!lock || now<next || scene_objects.load(std::memory_order_relaxed))return;
+			next=now+std::chrono::milliseconds(200);
+			for(const auto at:table_candidates)
+			{
+				if(!utils::native_memory::read_bytes(copy.data(),reinterpret_cast<const void*>(at),copy.size()))continue;
+				const auto found=dobj_visibility::inspect(copy,[](const void* object){return skeletal_model::owns(object);});
+				if(found==dobj_visibility::evidence::listed)table_state="body listed, not marked visible yet";
+				if(found!=dobj_visibility::evidence::visible)continue;
+				table_state="confirmed";
+				scene_objects.store(reinterpret_cast<std::byte*>(at),std::memory_order_release);
+				return;
+			}
+		}
 		thread_local preparation preparing{};
 		struct culling_scope { game::XModel* model{}; float padding{}; };
 		thread_local culling_scope culling{};
@@ -66,6 +107,12 @@ namespace scene_models
 				std::memcpy(&preparing.record,command,sizeof(void*));
 			}
 			prepare_hook.invoke<void>(command);
+			if(shadow_only_consumers.empty() || table_candidates.empty())return;
+			// Every job repeats this for the whole table, so the job which set an
+			// object's visibility also clears it before surfaces are drawn.
+			if(auto* table=scene_objects.load(std::memory_order_acquire))
+				dobj_visibility::hide(table,[](const void* object){for(const auto select:shadow_only_consumers)if(select(object))return true;return false;});
+			else confirm_scene_objects();
 		}
 		using build_fn = int(*)(void*, game::XModel*, void*, const game::GfxPlacement*, float,
 			const game::GfxPlacement*, float, bool, int, unsigned char, void*);
@@ -169,6 +216,17 @@ namespace scene_models
 	{
 		placement_consumers.add(function);
 	}
+	void on_suppress_primary_visibility(visibility_callback function)
+	{
+		shadow_only_consumers.add(function);
+	}
+	bool shadow_only_ready() noexcept { return scene_objects.load(std::memory_order_acquire)!=nullptr; }
+	std::string shadow_only_status()
+	{
+		auto out=std::format("shadow_only_objects table={} candidates=",table_state.load());
+		for(const auto at:table_candidates)out+=std::format("{:x},",at);
+		return out+'\n';
+	}
 	class component final : public component_interface
 	{
 		void post_unpack() override
@@ -216,6 +274,7 @@ namespace scene_models
 				!utils::hook_validation::validate_executable_target(reinterpret_cast<void*>(0x14066E0C0)) ||
 				!utils::hook_validation::validate_executable_target(reinterpret_cast<void*>(0x14075C580)))
 				throw std::runtime_error("native rigid-surface preparation contract rejected");
+			find_scene_objects();
 			generate_hook.create(0x140778E60, generate);
 			prepare_hook.create(0x140723380,prepare);
 			utils::hook::call(0x140723C04,build);

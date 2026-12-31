@@ -28,6 +28,13 @@ namespace scene_models
 	// lighting_handle; the caller must keep that storage alive for queued work.
 	void submit(game::XModel* model, game::GfxScaledPlacement* placement, unsigned flags,
 		unsigned short* lighting_handle, float* lit, float* unlit, float* emissive, float cull_padding);
+	// Objects which cast shadows but are never drawn into the eyes. Submit them only
+	// while shadow_only_ready(): until then the native tables are not confirmed and
+	// nothing could hide them.
+	using visibility_callback = bool(*)(const void* object) noexcept;
+	void on_suppress_primary_visibility(visibility_callback function);
+	bool shadow_only_ready() noexcept;
+	std::string shadow_only_status();
 	struct preparation
 	{
 		const void* record{};
