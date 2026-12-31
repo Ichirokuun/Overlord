@@ -2,6 +2,7 @@
 #include "player_body.hpp"
 #include "player_body_pose.hpp"
 #include "player_body_policy.hpp"
+#include "player_head.hpp"
 #include "lamp_shadow.hpp"
 #include "empty_hands_native.hpp"
 #include "hands/solved_arms_bridge.hpp"
@@ -147,6 +148,7 @@ namespace vr::gameplay::player_body
 				loaded.clear();
 				state = reason;
 			}
+			player_head::retire(drained);
 			// Queued draws may still use the skeleton. Zone unload already waits.
 			if (old && !drained) game::R_SyncRenderThread();
 		}
@@ -160,12 +162,13 @@ namespace vr::gameplay::player_body
 			const auto hands_name = hands::empty_native::character_name();
 			if (hands_name.empty()) return;
 			const auto key = selection_key();
-			bool replace{};
+			bool replace{}, current{};
 			{
 				const std::lock_guard lock(mutex);
-				if (model && chosen_for == key) return;
 				replace = model != nullptr;
+				current = replace && chosen_for == key;
 			}
+			if (current) { player_head::refresh(hands_name); return; }
 			if (replace) retire("changing outfit", false);
 
 			auto candidates = find_candidates(hands_name);
@@ -284,6 +287,8 @@ namespace vr::gameplay::player_body
 				return;
 			}
 			lamp_shadow::link(model->scene_object(), light, 48.f);
+			const auto chest_turn = normalize(multiply(pose[skeleton.chest].rotation, conjugate(skeleton.bind[skeleton.chest].rotation)));
+			player_head::submit(view.head_position, view.head_forward, view.head_up, in.yaw, chest_turn);
 			++submitted;
 			state = "visible";
 		}
@@ -324,12 +329,13 @@ namespace vr::gameplay::player_body
 			fastfiles::on_pre_unload([] { retire("no level loaded", true); next_search = {}; });
 			command::add("vr_body_status", []
 			{
-				auto report = status() + first_person_shadow::status() + lamp_shadow::status() + sun_shadow_status();
+				auto report = status() + player_head::status() + first_person_shadow::status() + lamp_shadow::status() + sun_shadow_status();
 				console::info("%s", report.c_str());
 				{
 					const std::lock_guard lock(mutex);
 					report += skeletons;
 				}
+				report += player_head::skeletons();
 				report += hands::empty_native::shadow_report() + lamp_shadow::native_code();
 				scheduler::once([report] { utils::io::write_file_atomic("minidumps/overlord-body.txt", report); }, scheduler::pipeline::async);
 			});

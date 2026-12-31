@@ -60,6 +60,38 @@ The result goes through `scene_models::skeletal_model` as an ordinary world obje
 The body is hidden while a script, turret, vehicle, ladder, climb, death or remote
 camera owns the player, when weapons are disabled, and when tracking is stale.
 
+## Shadow of the head
+
+`player_head.cpp` submits the head and its hair with the body. They cast sun and lamp
+shadows and are removed from the eyes. `shadow_head.hpp` is the same file as in MWR-VR.
+For a mod's hands the order is:
+
+1. The character's own model: `h2_gfl_m4_sopmod_ii_viewhands` selects
+   `h2_gfl_m4_sopmod_ii_head`.
+2. Another character of the same mod, because some have no head model (`h2_gfl_ump9`,
+   `h2_gfl_ump45`, `h2_gfl_st_ar15`). `m4a1` comes first, then heads with separate hair.
+3. A soldier, only when the mod has no usable head. Native hands use a friendly soldier.
+
+`..._hair` with the same name is a second object. Bones move with the nearest
+`j_spine4`, `j_neck` or `j_head` above them; the skull sits below the headset and turns
+with it within a neck's range.
+
+`vr_shadowHead <model>` uses another loaded model until the game closes, for example
+`h2_gfl_hk416_head`; `none` removes the head, `""` returns to automatic selection.
+
+### Hiding it from the eyes
+
+Native preparation (`0x140723380`) sets one visibility byte per scene object and view.
+Clearing the eyes' byte afterwards hides an object there and keeps its shadow. MWR's
+tables are known: 512 records of `0xb0` bytes with the object pointer at `+0x98`,
+followed by the eyes' 512 bytes. H2 is expected to match but this is not established
+from its binary. `scene_dobj_visibility.hpp` therefore reads candidate addresses from
+the preparation code and `R_AddDObjToScene`, and accepts one only after the visible
+body's own pointer was found there and marked visible. Until then no head is submitted.
+
+`vr_body_status` shows `shadow_only_objects table=confirmed` when this worked. Otherwise
+the native code saved in `minidumps/overlord-body.txt` shows what differs.
+
 ## Shadow mask
 
 Native shadow views reject `0x01000040`: bit 24 marks first-person models and bit 6
@@ -92,8 +124,7 @@ the hands and weapons and the native scene/shadow code to `minidumps/overlord-bo
 
 - Only lamps placed in the level are covered. Effect lights use another path.
 
-- The shadow has no head. Head models would block the view, and no reviewed
-  flag draws an object only into shadow maps.
+- The shadow has no head until the scene table is confirmed (see above).
 - Feet use the capsule floor, not the ground under each foot, so they can float or
   sink on stairs and slopes.
 - Legs have no collision and can enter walls when standing close to them.
@@ -115,11 +146,13 @@ looks different in each eye, `vr_sunShadowReuse 0` turns the reuse off for the s
 
 `player_body_tests.hpp` covers binding, all stances, continuity between them, foot
 planting at four speeds and three directions, turning, teleport, jumping, invalid
-input, model choice and mask lookup.
+input, model choice and mask lookup. `shadow_head_tests.hpp` and
+`shadow_only_tests.hpp` cover the head's choice, skeletons and pose, and the table
+lookup with synthetic code. The table's layout in H2 needs the game.
 
 Seen in the game: the body, including one from a character mod, and its lamp shadow.
 Hands and held weapons cast shadows there too; held equipment stays visible on route 2.
 Check in the headset: which levels find a model; torso position when looking down,
-including chest equipment; walking, strafing, sprinting, stairs, crouch and prone;
+including chest equipment; a head and hair in the shadow and nothing of them in view; walking, strafing, sprinting, stairs, crouch and prone;
 shadows from sun and lamps with no flicker on hands or weapons; vehicles, ladders,
 breaches, checkpoint loads and level changes.

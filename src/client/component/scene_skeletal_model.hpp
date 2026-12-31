@@ -33,6 +33,7 @@ namespace scene_models
 			const std::array<float,3>* lighting_origin=nullptr);
 		// lighting_origin defaults to the root bone.
 		unsigned scene_object() const noexcept; // 0 before create().
+		const void* object_ptr() const noexcept; // Null before create().
 		// Called with the DObj lock held at the existing skeleton boundary, after
 		// native evaluation and before any skin jobs are published.
 		static bool owns(const void*) noexcept;
